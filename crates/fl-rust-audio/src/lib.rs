@@ -40,6 +40,7 @@ pub struct Engine {
     fx:[[effects::Fx;10];33], processors:Vec<effects::Processor>,
     pre_masks:[u32;32],solo_safe:[bool;32],direct:[bool;32],sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
     smooth_gain:[f32;33],smooth_pan:[f32;33],smooth_coeff:f32,smoothing:bool,
+    dsp_levels:[u32;32],dsp_level_count:usize,smooth_eq:[[f32;3];33],smooth_sends:[[f32;32];32],
     eq_coeff:[f32;2],eq_gain:[[f32;3];33],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
@@ -80,7 +81,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),smooth_gain:[1.0;33],smooth_pan:[0.0;33],smooth_coeff:1.0-(-1.0/(0.005*sample_rate.max(1) as f32)).exp(),smoothing:false,eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),dsp_levels:{let mut v=[0;32];v[0]=u32::MAX;v},dsp_level_count:1,smooth_eq:[[1.0;3];33],smooth_sends:[[0.0;32];32],smooth_gain:[1.0;33],smooth_pan:[0.0;33],smooth_coeff:1.0-(-1.0/(0.005*sample_rate.max(1) as f32)).exp(),smoothing:false,eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -144,8 +145,9 @@ impl Engine {
         let mut masks=self.send_masks; if gain==0.0{masks[from]&=!(1u32<<to);}else{masks[from]|=1u32<<to;}
         let mut indegree=[0u8;32];for mask in masks{let mut bits=mask;while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]+=1;}}
         let mut order=[0usize;32];let mut used=0u32;for slot in &mut order{let Some(i)=(0..32).find(|&i|indegree[i]==0&&used&(1u32<<i)==0)else{return false;};*slot=i;used|=1u32<<i;let mut bits=masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]-=1;}}
-        self.sends[from][to]=gain;self.send_masks=masks;self.send_order=order;true
+        let (levels,count)=dsp_levels(&masks,&order);self.dsp_levels=levels;self.dsp_level_count=count;if gain==0.0{self.smooth_sends[from][to]=0.0;}self.sends[from][to]=gain;self.send_masks=masks;self.send_order=order;true
     }
+    pub fn dsp_task_levels(&self)->&[u32]{&self.dsp_levels[..self.dsp_level_count]}
     pub fn send_gain(&self,from:usize,to:usize)->Option<f32>{self.sends.get(from).and_then(|row|row.get(to)).copied()}
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
     pub fn set_mixer_batch(&mut self,batch:[Option<MixerStrip>;33])->bool{
@@ -157,13 +159,13 @@ impl Engine {
         self.eq_gain[bus]=s.eq.map(|db|10_f32.powf(db/20.0));self.mixer[bus]=s;true
     }
     pub fn take_peaks(&mut self)->[[f32;2];33]{std::mem::replace(&mut self.peaks,[[0.0;2];33])}
-    pub fn enable_parameter_smoothing(&mut self,enabled:bool){self.smoothing=enabled;for i in 0..33{self.smooth_gain[i]=self.mixer[i].gain;self.smooth_pan[i]=self.mixer[i].pan;}}
+    pub fn enable_parameter_smoothing(&mut self,enabled:bool){self.smoothing=enabled;for i in 0..33{self.smooth_gain[i]=self.mixer[i].gain;self.smooth_pan[i]=self.mixer[i].pan;self.smooth_eq[i]=self.eq_gain[i];}self.smooth_sends=self.sends;}
     fn process_bus_pair(&mut self,i:usize,mut frame:[f32;2])->([f32;2],[f32;2]){
         let mut s=self.mixer[i];
         if self.smoothing{self.smooth_gain[i]+=(s.gain-self.smooth_gain[i])*self.smooth_coeff;self.smooth_pan[i]+=(s.pan-self.smooth_pan[i])*self.smooth_coeff;s.gain=self.smooth_gain[i];s.pan=self.smooth_pan[i];}
         if frame==[0.0;2]&&!s.eq_enabled&&self.fx[i].iter().all(|f|f.kind==effects::Kind::Empty){return ([0.0;2],[0.0;2]);}
         if s.eq_enabled {
-            let [a,b]=self.eq_coeff;let g=self.eq_gain[i];
+            let [a,b]=self.eq_coeff;let mut g=self.eq_gain[i];if self.smoothing{for k in 0..3{self.smooth_eq[i][k]+=(g[k]-self.smooth_eq[i][k])*self.smooth_coeff;g[k]=self.smooth_eq[i][k];}}
             for k in 0..2{let low=&mut self.filters[i][0][k];*low+=a*(frame[k]-*low);let l=*low;let upper=&mut self.filters[i][1][k];*upper+=b*(frame[k]-*upper);frame[k]=l*g[0]+(*upper-l)*g[1]+(frame[k]-*upper)*g[2];}
         }
         for slot in 0..10{if self.fx[i][slot].kind==effects::Kind::Empty{continue;}frame=self.processors[i*10+slot].process(frame,self.fx[i][slot],self.sample_rate as f32);}
@@ -339,7 +341,7 @@ impl Engine {
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
         let mut mix=[0.0;2];let solo=self.mixer[..32].iter().any(|s|s.solo);
         let mut audible=0u32;for i in 0..32{if !solo||self.mixer[i].solo||self.solo_safe[i]{audible|=1u32<<i;}else{buses[i]=[0.0;2];}}
-        for i in self.send_order{if audible&(1u32<<i)!=0&&!self.mixer[i].mute{audible|=self.send_masks[i];}let (pre,post)=self.process_bus_pair(i,buses[i]);if audible&(1u32<<i)==0{continue;}if self.direct[i]{mix[0]+=post[0];mix[1]+=post[1];}let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let gain=self.sends[i][j];let f=if self.pre_masks[i]&(1u32<<j)!=0{pre}else{post};buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
+        for i in self.send_order{if audible&(1u32<<i)!=0&&!self.mixer[i].mute{audible|=self.send_masks[i];}let (pre,post)=self.process_bus_pair(i,buses[i]);if audible&(1u32<<i)==0{continue;}if self.direct[i]{mix[0]+=post[0];mix[1]+=post[1];}let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let mut gain=self.sends[i][j];if self.smoothing{self.smooth_sends[i][j]+=(gain-self.smooth_sends[i][j])*self.smooth_coeff;gain=self.smooth_sends[i][j];}let f=if self.pre_masks[i]&(1u32<<j)!=0{pre}else{post};buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
         self.process_bus(32,mix).map(|x|x.clamp(-1.0,1.0))
     }
     pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
@@ -438,3 +440,7 @@ mod preview_tests {
 #[cfg(test)]mod smoothing_tests{use super::*;#[test]fn gain_transition_is_gradual(){let mut e=Engine::new(48000,120.0);e.enable_parameter_smoothing(true);e.set_mixer(0,MixerStrip{gain:0.0,..Default::default()});let first=e.process_bus_pair(0,[1.0;2]).1[0];assert!(first>0.9&&first<1.0);for _ in 0..4800{e.process_bus_pair(0,[1.0;2]);}assert!(e.smooth_gain[0]<0.001);}}
 
 #[cfg(test)]mod block_tests{use super::*;#[test]fn block_matches_frame_rendering(){let mut a=Engine::new(48000,120.0);let mut b=Engine::new(48000,120.0);let mut frames=[[0.0;2];128];a.render_block(&mut frames);for f in frames{assert_eq!(f,b.next_frame());}a.render_block(&mut []);assert_eq!(a.next_frame(),b.next_frame());}}
+
+/// Independent nodes at each dependency depth, using fixed-size storage.
+fn dsp_levels(masks:&[u32;32],order:&[usize;32])->([u32;32],usize){let mut depth=[0usize;32];let mut levels=[0u32;32];let mut count=0;for &i in order{let d=depth[i];levels[d]|=1u32<<i;count=count.max(d+1);let mut bits=masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;depth[j]=depth[j].max(d+1);}}(levels,count)}
+#[cfg(test)]mod task_graph_tests{use super::*;#[test]fn dependency_layers_are_independent(){let mut e=Engine::new(48000,120.0);assert!(e.set_send(0,2,0.5));assert!(e.set_send(1,2,0.5));assert!(e.set_send(2,3,0.5));let l=e.dsp_task_levels();assert_eq!(l.len(),3);assert_eq!(l[0]&3,3);assert_eq!(l[1],1<<2);assert_eq!(l[2],1<<3);assert!(!e.set_send(3,0,1.0));assert_eq!(e.dsp_task_levels().len(),3);}}
