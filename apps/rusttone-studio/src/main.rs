@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
+use rusttone_audio::effects::{Fx,Kind};
 use rusttone_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
@@ -8,6 +9,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
 impl Default for Meter {fn default()->Self{Self{step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
+    Effect(usize,usize,Fx),
     Route(usize,usize), Mixer(usize,MixerStrip),
     Store(usize,Box<Pattern>), SelectPattern(usize), Arrangement([Option<Clip>;128]), Song(bool),
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
@@ -29,6 +31,7 @@ fn main() -> eframe::Result {
     }))
 }
 struct Studio {
+    effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
     playlist:bool, song:bool, bank:Vec<Pattern>, pattern_names:Vec<String>, pattern_id:usize, clips:Vec<Clip>, timeline_zoom:f32, clip_drag:Option<(usize,Clip)>,
     note_selected:Option<(usize,usize)>, note_drag:Option<(usize,usize,PianoNote,bool)>, piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
@@ -60,7 +63,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:false,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:false,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -319,8 +322,9 @@ impl eframe::App for Studio {
                                 ui.separator();ui.label("FX 1 / EQ");
                                 changed|=ui.checkbox(&mut strip.eq_enabled,"Enabled").changed();
                                 for (i,name) in ["Low","Mid","High"].into_iter().enumerate(){changed|=ui.add(egui::DragValue::new(&mut strip.eq[i]).range(-12.0..=12.0).prefix(name).suffix(" dB").speed(0.1)).changed();}
-                                ui.add_enabled(false,egui::Button::new("FX 2 / Empty"));
-                                ui.add_enabled(false,egui::Button::new("FX 3 / Empty"));
+                                for slot in 0..8 {
+                                    if ui.button(format!("{} / {:?}",slot+1,self.effects[bus][slot].kind)).clicked(){self.fx_editor=Some((bus,slot));}
+                                }
                             });});
                             if changed && self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
                         }
@@ -329,6 +333,21 @@ impl eframe::App for Studio {
             });
         }
         self.mixer_open=mixer_open;
+        if let Some((bus,slot))=self.fx_editor {
+            let mut open=true;let mut fx=self.effects[bus][slot];
+            egui::Window::new(format!("FX {} / {}",slot+1,if bus==32{"Master".into()}else{format!("Insert {}",bus+1)})).open(&mut open).show(ctx,|ui|{
+                egui::ComboBox::from_id_salt("fx_kind").selected_text(format!("{:?}",fx.kind)).show_ui(ui,|ui|{
+                    for kind in [Kind::Empty,Kind::Reverb,Kind::Delay,Kind::Compressor,Kind::Limiter,Kind::LowPass,Kind::HighPass]{ui.selectable_value(&mut fx.kind,kind,format!("{kind:?}"));}
+                });
+                ui.checkbox(&mut fx.enabled,"Enabled");
+                ui.add(egui::Slider::new(&mut fx.wet,0.0..=1.0).text("Wet / Dry"));
+                let label=match fx.kind{Kind::Reverb=>"Size / feedback",Kind::Delay=>"Time / feedback",Kind::Compressor=>"Compression",Kind::Limiter=>"Ceiling reduction",Kind::LowPass|Kind::HighPass=>"Cutoff",Kind::Empty=>"Amount"};
+                ui.add(egui::Slider::new(&mut fx.amount,0.0..=1.0).text(label));
+            });
+            let old=self.effects[bus][slot];
+            if (old.kind!=fx.kind||old.enabled!=fx.enabled||old.wet!=fx.wet||old.amount!=fx.amount)&&self.send(Command::Effect(bus,slot,fx)){self.effects[bus][slot]=fx;}
+            if !open{self.fx_editor=None;}
+        }
         let mut playlist=self.playlist;
         if playlist {
             egui::Window::new("Playlist").open(&mut playlist).default_size([900.0,360.0]).show(ctx,|ui|{
@@ -477,7 +496,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
-                Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
+                Command::Effect(b,s,f)=>{engine.set_fx(b,s,f);}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
