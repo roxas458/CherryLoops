@@ -39,6 +39,7 @@ pub struct Engine {
     synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;10];33], processors:Vec<effects::Processor>,
     pre_masks:[u32;32],solo_safe:[bool;32],direct:[bool;32],sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
+    eq_coeff:[f32;2],eq_gain:[[f32;3];33],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
     patterns: Box<[Pattern]>,
@@ -78,7 +79,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -148,15 +149,14 @@ impl Engine {
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
     pub fn set_mixer(&mut self,bus:usize,s:MixerStrip)->bool{
         if bus>=33 || !(0.0..=2.0).contains(&s.gain)|| !(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v)){return false;}
-        self.mixer[bus]=s;true
+        self.eq_gain[bus]=s.eq.map(|db|10_f32.powf(db/20.0));self.mixer[bus]=s;true
     }
     pub fn take_peaks(&mut self)->[[f32;2];33]{std::mem::replace(&mut self.peaks,[[0.0;2];33])}
     fn process_bus_pair(&mut self,i:usize,mut frame:[f32;2])->([f32;2],[f32;2]){
         let s=self.mixer[i];
+        if frame==[0.0;2]&&!s.eq_enabled&&self.fx[i].iter().all(|f|f.kind==effects::Kind::Empty){return ([0.0;2],[0.0;2]);}
         if s.eq_enabled {
-            let a=(1.0-(-std::f64::consts::TAU*250.0/self.sample_rate).exp()) as f32;
-            let b=(1.0-(-std::f64::consts::TAU*4000.0/self.sample_rate).exp()) as f32;
-            let g=s.eq.map(|db|10_f32.powf(db/20.0));
+            let [a,b]=self.eq_coeff;let g=self.eq_gain[i];
             for k in 0..2{let low=&mut self.filters[i][0][k];*low+=a*(frame[k]-*low);let l=*low;let upper=&mut self.filters[i][1][k];*upper+=b*(frame[k]-*upper);frame[k]=l*g[0]+(*upper-l)*g[1]+(frame[k]-*upper)*g[2];}
         }
         for slot in 0..10{if self.fx[i][slot].kind==effects::Kind::Empty{continue;}frame=self.processors[i*10+slot].process(frame,self.fx[i][slot],self.sample_rate as f32);}
@@ -419,3 +419,5 @@ mod preview_tests {
 }
 
 #[cfg(test)] mod pre_send_tests{use super::*;#[test]fn pre_send_survives_zero_fader(){let mut e=Engine::new(48000,120.0);e.stop();e.route(0,7);e.set_sample(0,Sample{frames:vec![[1.0;2];8],rate:48000});e.set_mixer(7,MixerStrip{gain:0.0,..Default::default()});assert!(e.set_send(7,2,0.5));assert!(e.set_send_pre(7,2,true));e.preview(0);assert!((e.next_frame()[0]-0.075).abs()<1e-6);}}
+
+#[cfg(test)] mod dsp_cache_tests{use super::*;#[test]fn cached_eq_updates(){let mut e=Engine::new(48000,120.0);assert!(e.set_mixer(2,MixerStrip{eq:[6.0,0.0,-6.0],eq_enabled:true,..Default::default()}));assert!((e.eq_gain[2][0]-10.0_f32.powf(0.3)).abs()<1e-6);assert_eq!(e.process_bus_pair(3,[0.0;2]),([0.0;2],[0.0;2]));}}
