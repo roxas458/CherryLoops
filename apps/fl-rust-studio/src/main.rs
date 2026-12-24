@@ -1,16 +1,16 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
 use fl_rust_audio::synth::{Synth,Wave,Filter};
-use fl_rust_audio::effects::{Fx,Kind};
+use fl_rust_audio::effects::{Fx,Kind,Processor};
 use fl_rust_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
-struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
-impl Default for Meter {fn default()->Self{Self{step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
+struct Meter { rate:AtomicU32, step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
+impl Default for Meter {fn default()->Self{Self{rate:AtomicU32::new(48000),step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
     Synth(usize,Option<Synth>),
-    Effect(usize,usize,Fx),
+    Effect(usize,usize,Fx,Option<Processor>),
     Route(usize,usize), Mixer(usize,MixerStrip),
     Store(usize,Box<Pattern>), SelectPattern(usize), Arrangement([Option<Clip>;128]), Song(bool),
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
@@ -34,6 +34,7 @@ fn main() -> eframe::Result {
     if let Err(ref error)=result{eprintln!("{error}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),error.to_string());}
     result
 }
+enum Retired { Sample(Sample), Effect(Processor) }
 struct Studio {
     rack_open:bool,synth_open:bool,piano_zoom:f32,piano_tool:usize,
     synths:[Option<Synth>;32],
@@ -51,7 +52,7 @@ struct Studio {
     zoom: f32,
     meter: Arc<Meter>,
     tx: Producer<Command>,
-    retired: Consumer<Sample>,
+    retired: Consumer<Retired>,
     _stream: Option<cpal::Stream>,
     pattern: [[bool;64];32],
     active: [bool;32], muted: [bool;32], solo: [bool;32], steps: usize,
@@ -417,7 +418,7 @@ impl eframe::App for Studio {
                 ui.add(egui::Slider::new(&mut fx.amount,0.0..=1.0).text(label));
             });
             let old=self.effects[bus][slot];
-            if (old.kind!=fx.kind||old.enabled!=fx.enabled||old.wet!=fx.wet||old.amount!=fx.amount)&&self.send(Command::Effect(bus,slot,fx)){self.effects[bus][slot]=fx;}
+            if (old.kind!=fx.kind||old.enabled!=fx.enabled||old.wet!=fx.wet||old.amount!=fx.amount)&&self.send(Command::Effect(bus,slot,fx,if old.kind!=fx.kind{Some(Processor::with_buffer(self.meter.rate.load(Ordering::Relaxed),matches!(fx.kind,Kind::Delay|Kind::Reverb)))}else{None})){self.effects[bus][slot]=fx;}
             if !open{self.fx_editor=None;}
         }
         egui::SidePanel::left("pattern_bank").default_width(115.0).resizable(true).show(ctx,|ui|{
@@ -559,10 +560,11 @@ impl eframe::App for Studio {
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
-fn audio(rx: Consumer<Command>, retired: Producer<Sample>, meter: Arc<Meter>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
+fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
     let device=cpal::default_host().default_output_device().ok_or("No audio output device")?;
     let supported=device.default_output_config()?;
     let config=supported.config();
+    meter.rate.store(config.sample_rate.0,Ordering::Relaxed);
     let stream=match supported.sample_format() {
         cpal::SampleFormat::F32=>output::<f32>(&device,&config,rx,retired,meter)?,
         cpal::SampleFormat::I16=>output::<i16>(&device,&config,rx,retired,meter)?,
@@ -571,7 +573,7 @@ fn audio(rx: Consumer<Command>, retired: Producer<Sample>, meter: Arc<Meter>) ->
     };
     stream.play()?; Ok(stream)
 }
-fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,config:&cpal::StreamConfig,mut rx:Consumer<Command>,mut retired:Producer<Sample>,meter:Arc<Meter>)->Result<cpal::Stream,cpal::BuildStreamError>{
+fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,config:&cpal::StreamConfig,mut rx:Consumer<Command>,mut retired:Producer<Retired>,meter:Arc<Meter>)->Result<cpal::Stream,cpal::BuildStreamError>{
     let mut engine=Engine::new(config.sample_rate.0,120.0);
     engine.stop();
     let channels=config.channels as usize;
@@ -580,15 +582,15 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
-                Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f)=>{engine.set_fx(b,s,f);}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
-                Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
+                Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f,p)=>{if let Some(old)=engine.swap_fx(b,s,f,p){let _=retired.push(Retired::Effect(old));}}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
+                Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(Retired::Sample(old));}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
                 Command::Notes(c,n)=>{engine.set_notes(c,n);}, Command::Audition(c,k,v)=>{engine.note_on(c,k,v,0.25);}, Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
-                Command::Load(c,s)=>{if let Some(old)=engine.set_sample(c,s){let _=retired.push(old);}}
+                Command::Load(c,s)=>{if let Some(old)=engine.set_sample(c,s){let _=retired.push(Retired::Sample(old));}}
             }
         }
         let mut peak = [0.0_f32; 2];
