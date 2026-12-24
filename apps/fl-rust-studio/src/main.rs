@@ -144,13 +144,13 @@ impl Studio {
     }
     fn restore_project(&mut self,p:ProjectFile,path:&std::path::Path)->Result<(),String>{
         if [p.drums.len(),p.pitch.len(),p.muted.len(),p.solo.len()].iter().any(|&n|n!=0&&n!=32)||p.drums.iter().flatten().any(|&d|d>=4)||p.pitch.iter().any(|v|!(-24.0..=24.0).contains(v)){return Err("Invalid channel metadata".into());}
-        if p.format_version!=1 || !(20.0..=300.0).contains(&p.bpm) || p.patterns.is_empty() || p.patterns.len()>16 || p.pattern_names.len()!=p.patterns.len() || p.clips.len()>128 || [p.names.len(),p.active.len(),p.gain.len(),p.pan.len(),p.routing.len(),p.synths.len(),p.sampler.len(),p.sample_paths.len()].iter().any(|&n|n!=32) || p.mixer.len()!=33 || p.effects.len()!=33 || p.effects.iter().any(|r|r.len()!=8){return Err("Invalid project dimensions or version".into());}
+        if p.format_version!=1 || !(20.0..=300.0).contains(&p.bpm) || p.patterns.is_empty() || p.patterns.len()>64 || p.pattern_names.len()!=p.patterns.len() || p.clips.len()>128 || [p.names.len(),p.active.len(),p.gain.len(),p.pan.len(),p.routing.len(),p.synths.len(),p.sampler.len(),p.sample_paths.len()].iter().any(|&n|n!=32) || p.mixer.len()!=33 || p.effects.len()!=33 || p.effects.iter().any(|r|r.len()!=8){return Err("Invalid project dimensions or version".into());}
         let mut bank=Vec::new();
         for src in &p.patterns{
             if ![16,32,64].contains(&src.steps)||src.triggers.len()!=32||src.notes.len()!=32||src.triggers.iter().any(|r|r.len()!=64)||src.notes.iter().any(|r|r.len()>128||r.iter().any(|n|n.key>127||n.step>=src.steps||n.length==0||n.length>src.steps||!(0.0..=1.0).contains(&n.velocity))){return Err("Invalid pattern".into());}
             let mut pat=Pattern::default();pat.steps=src.steps;for ch in 0..32{pat.triggers[ch].copy_from_slice(&src.triggers[ch]);for (i,n) in src.notes[ch].iter().enumerate(){pat.notes[ch][i]=Some(*n);}}bank.push(pat);
         }
-        if p.clips.iter().any(|c|c.pattern>=bank.len()||c.track>=128||c.start>=256){return Err("Invalid playlist clip".into());}
+        if p.clips.iter().any(|c|c.pattern>=bank.len()||c.track>=128||c.start>=4096){return Err("Invalid playlist clip".into());}
         let mut engine=Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed),p.bpm));
         let mut waves=std::array::from_fn(|_|Vec::new());let mut info=[(0,0);32];let mut missing=0;
         for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}engine.set_pitch(ch,p.pitch.get(ch).copied().unwrap_or(0.0));engine.set_mute(ch,p.muted.get(ch).copied().unwrap_or(false));engine.set_solo(ch,p.solo.get(ch).copied().unwrap_or(false));if let Some(kind)=p.drums.get(ch).copied().flatten(){let s=drum(kind);waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);}else if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);},Err(_)=>missing+=1}}}}
@@ -391,7 +391,7 @@ impl Studio {
                     for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
                 });
                 for copy in [false,true] {
-                    if ui.add_enabled(self.bank.len()<16,egui::Button::new(if copy {"Duplicate"}else{"+ Pattern"})).clicked() && self.save_pattern(){
+                    if ui.add_enabled(self.bank.len()<64,egui::Button::new(if copy {"Duplicate"}else{"+ Pattern"})).clicked() && self.save_pattern(){
                         let id=self.bank.len();let p=if copy {self.snapshot()}else{Pattern::default()};
                         if self.send(Command::Store(id,Box::new(p))){self.bank.push(p);self.pattern_names.push(format!("Pattern {:02}",id+1));self.choose_pattern(id);}
                     }
@@ -706,8 +706,8 @@ impl eframe::App for Studio {
                 ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=40.0;
-                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,18.0),egui::Sense::hover());for bar in 0..16{ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
-                    let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,128.0*h),egui::Sense::click_and_drag());
+                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,18.0),egui::Sense::hover());for bar in 0..256{if ruler.left()+80.0+bar as f32*16.0*w<ui.clip_rect().left()-16.0*w||ruler.left()+80.0+bar as f32*16.0*w>ui.clip_rect().right(){continue;}ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,128.0*h),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for t in 0..128 {
                         let y=r.top()+t as f32*h;
@@ -715,7 +715,7 @@ impl eframe::App for Studio {
                         p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
                         for bar in 0..16 {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_gray(if bar%2==0{35}else{42}));}
                     }
-                    for step in 0..=256 {let x=r.left()+80.0+step as f32*w;p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
+                    for step in 0..=4096 {let x=r.left()+80.0+step as f32*w;if x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
                     for c in &self.clips{
                         let len=if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps};
                         let rect=egui::Rect::from_min_size(egui::pos2(r.left()+80.0+c.start as f32*w,r.top()+c.track as f32*h),egui::vec2(len as f32*w-2.0,h-3.0));
