@@ -29,7 +29,11 @@ pub struct Pattern {pub steps:usize,pub triggers:[[bool;64];32],pub notes:[[Opti
 impl Default for Pattern {fn default()->Self{Self{steps:16,triggers:[[false;64];32],notes:[[None;128];32]}}}
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
+#[derive(Clone,Copy,Debug)]
+pub struct MixerStrip {pub gain:f32,pub pan:f32,pub mute:bool,pub solo:bool,pub eq:[f32;3],pub eq_enabled:bool}
+impl Default for MixerStrip {fn default()->Self{Self{gain:1.0,pan:0.0,mute:false,solo:false,eq:[0.0;3],eq_enabled:false}}}
 pub struct Engine {
+    routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
     patterns: Box<[Pattern]>,
     song:bool,
@@ -68,7 +72,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -120,6 +124,25 @@ impl Engine {
     pub fn preview(&mut self,ch:usize)->bool {
         if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
         self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; self.voices[ch].smooth_gain=self.voices[ch].gain; true
+    }
+    pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
+    pub fn set_mixer(&mut self,bus:usize,s:MixerStrip)->bool{
+        if bus>=33 || !(0.0..=2.0).contains(&s.gain)|| !(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v)){return false;}
+        self.mixer[bus]=s;true
+    }
+    pub fn take_peaks(&mut self)->[[f32;2];33]{std::mem::replace(&mut self.peaks,[[0.0;2];33])}
+    fn process_bus(&mut self,i:usize,mut frame:[f32;2])->[f32;2]{
+        let s=self.mixer[i];
+        if s.eq_enabled {
+            let a=(1.0-(-std::f64::consts::TAU*250.0/self.sample_rate).exp()) as f32;
+            let b=(1.0-(-std::f64::consts::TAU*4000.0/self.sample_rate).exp()) as f32;
+            let g=s.eq.map(|db|10_f32.powf(db/20.0));
+            for k in 0..2{let low=&mut self.filters[i][0][k];*low+=a*(frame[k]-*low);let l=*low;let upper=&mut self.filters[i][1][k];*upper+=b*(frame[k]-*upper);frame[k]=l*g[0]+(*upper-l)*g[1]+(frame[k]-*upper)*g[2];}
+        }
+        frame[0]*=s.gain*(1.0-s.pan.max(0.0));frame[1]*=s.gain*(1.0+s.pan.min(0.0));
+        if s.mute{frame=[0.0;2];}
+        for k in 0..2{self.peaks[i][k]=self.peaks[i][k].max(frame[k].abs());}
+        frame
     }
     pub fn select_pattern(&mut self,id:usize)->bool{
         if id>=self.patterns.len(){return false;}
@@ -195,7 +218,7 @@ impl Engine {
                 self.last_song_step=Some(absolute);self.last_step=Some(absolute);
             }
         }
-        let mut mix = [0.0_f32; 2];
+        let mut buses=[[0.0_f32;2];32];
         let any_solo = (0..32).any(|i| self.active[i] && self.solo[i]);
         for (i, voice) in self.voices.iter_mut().enumerate() {
             if !self.active[i] { continue; }
@@ -236,8 +259,8 @@ impl Engine {
                 let x = (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32;
                 [x; 2]
             };
-            mix[0] += if audible { frame[0] } else { 0.0 } * voice.smooth_gain * (1.0 - voice.pan.max(0.0));
-            mix[1] += if audible { frame[1] } else { 0.0 } * voice.smooth_gain * (1.0 + voice.pan.min(0.0));
+            buses[self.routing[i]][0] += if audible { frame[0] } else { 0.0 } * voice.smooth_gain * (1.0 - voice.pan.max(0.0));
+            buses[self.routing[i]][1] += if audible { frame[1] } else { 0.0 } * voice.smooth_gain * (1.0 + voice.pan.min(0.0));
             voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
             voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
         }
@@ -270,13 +293,15 @@ impl Engine {
             };
             if !self.muted[n.ch] && (!any_solo || self.solo[n.ch]){
                 let gain=level*n.velocity*v.smooth_gain;
-                mix[0]+=frame[0]*gain*(1.0-v.pan.max(0.0));
-                mix[1]+=frame[1]*gain*(1.0+v.pan.min(0.0));
+                buses[self.routing[n.ch]][0]+=frame[0]*gain*(1.0-v.pan.max(0.0));
+                buses[self.routing[n.ch]][1]+=frame[1]*gain*(1.0+v.pan.min(0.0));
             }
             n.age+=dt;n.remaining-=dt;*slot=Some(n);
         }
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
-        mix.map(|x| x.clamp(-1.0, 1.0))
+        let mut mix=[0.0;2];let solo=self.mixer[..32].iter().any(|s|s.solo);
+        for (i,frame) in buses.into_iter().enumerate(){let f=self.process_bus(i,if solo&&!self.mixer[i].solo{[0.0;2]}else{frame});mix[0]+=f[0];mix[1]+=f[1];}
+        self.process_bus(32,mix).map(|x|x.clamp(-1.0,1.0))
     }
     pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
     pub fn beat(&self) -> f64 { self.beat }
@@ -353,3 +378,5 @@ mod preview_tests {
 #[cfg(test)] mod poly_tests {use super::*; #[test] fn chord_and_release(){let mut e=Engine::new(48000,120.0);e.stop();e.set_sample(0,Sample{frames:vec![[1.0;2];48000],rate:48000});assert!(e.note_on(0,60,0.5,1.0));assert!(e.note_on(0,64,0.5,1.0));assert!((e.next_frame()[0]-0.15).abs()<1e-6);e.note_off(0,60);e.note_off(0,64);for _ in 0..200{e.next_frame();}assert_eq!(e.next_frame(),[0.0;2]);} }
 
 #[cfg(test)] mod arrangement_tests {use super::*; #[test] fn song_plays_pattern_clip(){let mut e=Engine::new(48000,120.0);let mut p=Pattern::default();p.triggers[0][0]=true;e.store_pattern(1,p);e.set_sample(0,Sample{frames:vec![[1.0;2];4],rate:48000});let mut clips=[None;128];clips[0]=Some(Clip{pattern:1,start:0,track:0});assert!(e.set_arrangement(clips));e.set_song(true);e.play();assert_eq!(e.next_frame(),[0.15;2]);} }
+
+#[cfg(test)] mod mixer_tests{use super::*;#[test]fn routing_and_master(){let mut e=Engine::new(48000,120.0);e.stop();e.set_sample(0,Sample{frames:vec![[1.0;2];8],rate:48000});e.route(0,7);e.set_mixer(7,MixerStrip{gain:0.5,..Default::default()});e.preview(0);assert!((e.next_frame()[0]-0.075).abs()<1e-6);assert!(e.take_peaks()[7][0]>0.0);e.set_mixer(32,MixerStrip{mute:true,..Default::default()});assert_eq!(e.next_frame(),[0.0;2]);}}
