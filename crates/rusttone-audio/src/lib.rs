@@ -1,3 +1,5 @@
+pub mod sampler;
+use sampler::Sample;
 pub struct Engine {
     sample_rate: f64,
     beat: f64,
@@ -13,6 +15,9 @@ struct Voice {
     envelope: f64,
     frequency: f64,
     gain: f32,
+    pan: f32,
+    sample: Option<Sample>,
+    position: Option<f64>,
 }
 impl Engine {
     pub fn new(sample_rate: u32, bpm: f64) -> Self {
@@ -24,7 +29,7 @@ impl Engine {
             playing: true, looping: true, last_step: None, pattern,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
-                frequency: [440.0, 220.0, 880.0, 660.0][i], gain: 0.15,
+                frequency: [440.0, 220.0, 880.0, 660.0][i], gain: 0.15, pan: 0.0, sample: None, position: None,
             }),
         }
     }
@@ -40,30 +45,52 @@ impl Engine {
         if channel >= 4 || !(0.0..=1.0).contains(&gain) { return false; }
         self.voices[channel].gain = gain; true
     }
+    pub fn set_sample(&mut self, channel: usize, sample: Sample) -> Option<Sample> {
+        let voice = self.voices.get_mut(channel)?;
+        voice.position = None;
+        voice.sample.replace(sample)
+    }
+    pub fn set_pan(&mut self, channel: usize, pan: f32) -> bool {
+        if channel >= 4 || !(-1.0..=1.0).contains(&pan) { return false; }
+        self.voices[channel].pan = pan; true
+    }
     pub fn play(&mut self) { self.playing = true; }
     pub fn stop(&mut self) {
         self.playing = false; self.beat = 0.0; self.last_step = None;
-        for voice in &mut self.voices { voice.envelope = 0.0; voice.phase = 0.0; }
+        for voice in &mut self.voices { voice.envelope = 0.0; voice.phase = 0.0; voice.position = None; }
     }
     pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
-    pub fn next_sample(&mut self) -> f32 {
-        if !self.playing { return 0.0; }
-        if !self.looping && self.beat >= 4.0 { self.stop(); return 0.0; }
+    pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
+    pub fn next_frame(&mut self) -> [f32; 2] {
+        if !self.playing { return [0.0; 2]; }
+        if !self.looping && self.beat >= 4.0 { self.stop(); return [0.0; 2]; }
         let step = (self.beat * 4.0).floor() as usize % 16;
         if self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
-                if self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; }
+                if self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); }
             }
             self.last_step = Some(step);
         }
-        let mut mix = 0.0;
+        let mut mix = [0.0_f32; 2];
         for voice in &mut self.voices {
-            mix += (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32 * voice.gain;
+            let frame = if let Some(sample) = &voice.sample {
+                if let Some(pos) = voice.position {
+                    if let Some(frame) = sample.frame(pos) {
+                        voice.position = Some(pos + sample.rate as f64 / self.sample_rate);
+                        frame
+                    } else { voice.position = None; [0.0; 2] }
+                } else { [0.0; 2] }
+            } else {
+                let x = (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32;
+                [x; 2]
+            };
+            mix[0] += frame[0] * voice.gain * (1.0 - voice.pan.max(0.0));
+            mix[1] += frame[1] * voice.gain * (1.0 + voice.pan.min(0.0));
             voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
             voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
         }
         self.beat += self.bpm / (60.0 * self.sample_rate);
-        mix.clamp(-1.0, 1.0)
+        mix.map(|x| x.clamp(-1.0, 1.0))
     }
     pub fn beat(&self) -> f64 { self.beat }
 }
