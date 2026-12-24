@@ -86,12 +86,13 @@ struct Studio {audio_preferences:AudioPreferences,language_chosen:bool,reduced_m
 }
 impl Studio {
     fn new(audio_preferences:AudioPreferences) -> Self {
-        let (tx, rx) = RingBuffer::new(256);
-        let (retire, retired) = RingBuffer::new(256);
         let meter = Arc::new(Meter::default());
-        let (stream, status) = match audio(rx, retire, meter.clone(), &audio_preferences) {
-            Ok(s) => (Some(s), "Audio ready".into()),
-            Err(e) => (None, e.to_string()),
+        let (tx,retired,stream,status,audio_preferences)=match open_audio(&audio_preferences,meter.clone()){
+            Ok((tx,retired,stream))=>(tx,retired,Some(stream),"Audio ready".into(),audio_preferences),
+            Err(error)=>{let fallback=AudioPreferences::default();match open_audio(&fallback,meter.clone()){
+                Ok((tx,retired,stream))=>(tx,retired,Some(stream),format!("Audio fallback: {error}"),fallback),
+                Err(second)=>{let (tx,_)=RingBuffer::new(256);let (_,retired)=RingBuffer::new(256);(tx,retired,None,format!("Audio unavailable: {second}"),fallback)}
+            }}
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
@@ -261,7 +262,7 @@ impl Studio {
         let ru=self.russian;
         ui.horizontal(|ui|{ui.label(tr(ru,"Mixer","Микшер"));ui.checkbox(&mut self.mixer_docked,tr(ru,"Dock","Закрепить"));ui.checkbox(&mut self.mixer_pin,tr(ru,"Lock","Фиксация"));});
         ui.separator();
-        ui.horizontal(|ui|{ui.label(&self.names[self.selected]);ui.label("──▶");ui.label(format!("{} {}",tr(ru,"Insert","Канал"),self.routing[self.selected]+1));ui.label("──▶");ui.label(egui::RichText::new(tr(ru,"Master","Мастер")).color(egui::Color32::LIGHT_GREEN));});
+        ui.horizontal(|ui|{ui.label(&self.names[self.selected]);routing_cable(ui);let mut bus=self.routing[self.selected];egui::ComboBox::from_id_salt("routing_destination").selected_text(format!("{} {}",tr(ru,"Insert","Канал"),bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("{} {}",tr(ru,"Insert","Канал"),i+1));}});if bus!=self.routing[self.selected]&&self.send(Command::Route(self.selected,bus)){self.routing[self.selected]=bus;}routing_cable(ui);ui.label(egui::RichText::new(tr(ru,"Master","Мастер")).color(egui::Color32::LIGHT_GREEN));});
         let height=ui.available_height().max(260.0);
         ui.horizontal_top(|ui|{
             let width=(ui.available_width()-190.0).max(100.0);
@@ -955,3 +956,10 @@ fn tr<'a>(ru:bool,en:&'a str,rs:&'a str)->&'a str{if ru{rs}else{en}}
 
 #[derive(Clone,Default,serde::Serialize,serde::Deserialize)]
 struct AudioPreferences {device:String,rate:u32,buffer:u32}
+
+fn open_audio(p:&AudioPreferences,meter:Arc<Meter>)->Result<(Producer<Command>,Consumer<Retired>,cpal::Stream),Box<dyn std::error::Error>>{
+ let (tx,rx)=RingBuffer::new(256);let (retire,retired)=RingBuffer::new(256);let stream=audio(rx,retire,meter,p)?;Ok((tx,retired,stream))
+}
+fn routing_cable(ui:&mut egui::Ui){
+ let (r,_)=ui.allocate_exact_size(egui::vec2(34.0,20.0),egui::Sense::hover());let p=ui.painter();let c=egui::Color32::from_rgb(143,190,75);let y=r.center().y;p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right()-5.0,y)],egui::Stroke::new(2.0,c));p.add(egui::Shape::convex_polygon(vec![egui::pos2(r.right(),y),egui::pos2(r.right()-7.0,y-4.0),egui::pos2(r.right()-7.0,y+4.0)],c,egui::Stroke::NONE));
+}
