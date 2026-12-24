@@ -729,6 +729,7 @@ impl eframe::App for Studio {
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=40.0;
                     let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,18.0),egui::Sense::hover());for bar in 0..256{if ruler.left()+80.0+bar as f32*16.0*w<ui.clip_rect().left()-16.0*w||ruler.left()+80.0+bar as f32*16.0*w>ui.clip_rect().right(){continue;}ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    for t in &self.tempo_map{let x=ruler.left()+80.0+t.step as f32*w;if x>=ui.clip_rect().left()&&x<=ui.clip_rect().right(){ui.painter().text(egui::pos2(x,ruler.top()),egui::Align2::LEFT_TOP,format!("{:.1} BPM",t.bpm),egui::FontId::monospace(10.0),egui::Color32::GOLD);}}
                     let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,128.0*h),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for t in 0..128 {
