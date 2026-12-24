@@ -8,7 +8,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 #[derive(Default)]
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32 }
 enum Command {
-    Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
+    Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
     Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
@@ -36,9 +36,10 @@ struct Studio {
     tx: Producer<Command>,
     retired: Consumer<Sample>,
     _stream: Option<cpal::Stream>,
-    pattern: [[bool;16];4],
-    gain: [f32;4], pan: [f32;4], bpm: f64, looping: bool,
-    names: [String;4], status: String,
+    pattern: [[bool;64];32],
+    active: [bool;32], muted: [bool;32], solo: [bool;32], steps: usize,
+    gain: [f32;32], pan: [f32;32], bpm: f64, looping: bool,
+    names: [String;32], status: String,
 }
 impl Studio {
     fn new() -> Self {
@@ -49,9 +50,9 @@ impl Studio {
             Ok(s) => (Some(s), "Audio ready".into()),
             Err(e) => (None, e.to_string()),
         };
-        let mut pattern = [[false;16];4];
+        let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, gain: [0.15;4], pan: [0.0;4],
+        Self { folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -88,7 +89,7 @@ impl eframe::App for Studio {
                 });
                 ui.menu_button("Edit", |ui| {
                     if ui.button("Clear selected pattern").clicked() {
-                        for i in 0..16 { if self.send(Command::Step(self.selected,i,false)) { self.pattern[self.selected][i]=false; } }
+                        for i in 0..self.steps { if self.send(Command::Step(self.selected,i,false)) { self.pattern[self.selected][i]=false; } }
                     }
                 });
                 ui.menu_button("View", |ui| { ui.checkbox(&mut self.browser,"Sample browser"); });
@@ -127,7 +128,22 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Channel Rack");
-            ui.label("PATTERN 01  /  16 STEPS");
+            ui.horizontal(|ui| {
+                ui.label("PATTERN 01");
+                for n in [16,32,64] {
+                    if ui.selectable_label(self.steps==n,format!("{n} steps")).clicked() && self.send(Command::Steps(n)) { self.steps=n; }
+                }
+                if ui.button("+ Channel").clicked() {
+                    if let Some(ch)=self.active.iter().position(|v| !v) {
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); }
+                    }
+                }
+                if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
+                    let ch=self.selected;
+                    if self.send(Command::Active(ch,false)) { self.active[ch]=false; self.selected=self.active.iter().position(|v| *v).unwrap_or(0); }
+                }
+            });
+            ui.horizontal(|ui| { ui.label("Channel name"); ui.text_edit_singleline(&mut self.names[self.selected]); });
             egui::ScrollArea::horizontal().show(ui, |ui| {
             let current = self.meter.step.load(Ordering::Relaxed);
             ui.horizontal(|ui| {
@@ -136,7 +152,8 @@ impl eframe::App for Studio {
                     ui.add(egui::ProgressBar::new(f32::from_bits(value.load(Ordering::Relaxed))).desired_width(150.0));
                 }
             });
-            for ch in 0..4 {
+            for ch in 0..32 {
+                if !self.active[ch] { continue; }
                 ui.horizontal(|ui| {
                     if ui.selectable_label(self.selected == ch, format!("{}",ch+1)).clicked() { self.selected=ch; }
                     if ui.button(&self.names[ch]).clicked() { self.selected=ch;
@@ -147,7 +164,10 @@ impl eframe::App for Studio {
                             }
                         }
                     }
-                    for step in 0..16 {
+                    let m=!self.muted[ch]; let solo=!self.solo[ch];
+                    if ui.selectable_label(self.muted[ch],"M").clicked() && self.send(Command::Mute(ch,m)) { self.muted[ch]=m; }
+                    if ui.selectable_label(self.solo[ch],"S").clicked() && self.send(Command::Solo(ch,solo)) { self.solo[ch]=solo; }
+                    for step in 0..self.steps {
                         let active=self.pattern[ch][step];
                         let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(90,170,110) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_gray(80) };
                         if ui.add(egui::Button::new(format!("{}",step+1)).fill(color).min_size(egui::vec2(24.0,26.0))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
@@ -186,6 +206,9 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
+                Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
+                Command::Steps(n)=>{engine.set_steps(n);},
+                Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
