@@ -29,13 +29,18 @@ fn main() -> eframe::Result {
         style.spacing.item_spacing = egui::vec2(4.0,4.0);
         style.spacing.button_padding = egui::vec2(6.0,3.0);
         cc.egui_ctx.set_style(style);
-        Ok(Box::new(Studio::new()))
+        let mut studio=Studio::new();
+        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        Ok(Box::new(studio))
     }));
     if let Err(ref error)=result{eprintln!("{error}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),error.to_string());}
     result
 }
 enum Retired { Sample(Sample), Effect(Processor) }
+#[derive(serde::Serialize,serde::Deserialize)]
+struct Workspace {folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 struct Studio {
+    undo:Vec<(usize,usize,Vec<PianoNote>)>,redo:Vec<(usize,usize,Vec<PianoNote>)>,clipboard:Vec<PianoNote>,
     rack_open:bool,synth_open:bool,low_performance:bool,browser_tab:usize,piano_zoom:f32,piano_tool:usize,
     synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
@@ -70,7 +75,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -115,8 +120,9 @@ impl Studio {
     fn commit_notes(&mut self,ch:usize,notes:Vec<PianoNote>){
         let mut packed=[None;128];
         for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}
-        if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;}
+        if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){self.undo.push((self.pattern_id,ch,std::mem::replace(&mut self.notes[ch],notes)));if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
     }
+    fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
     fn send(&mut self, cmd: Command) -> bool {
         if self._stream.is_none() { return false; }
         if self.tx.push(cmd).is_err() { self.status = "Audio command queue full; retry".into(); false }
@@ -124,9 +130,15 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
+    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if !ctx.wants_keyboard_input(){
+            if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Z)){self.history(ctx.input(|i|i.modifiers.shift));}
+            if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Y)){self.history(true);}
+            if self.piano_open && ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::C)){self.clipboard=self.note_selected.and_then(|(c,i)|self.notes[c].get(i).copied()).into_iter().collect();}
+            if self.piano_open && ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::V)){let ch=self.selected;let mut notes=self.notes[ch].clone();for n in &self.clipboard{if notes.len()<128&&n.step+n.length<=self.steps{notes.push(*n);}}self.commit_notes(ch,notes);}
+
             if ctx.input(|i|i.key_pressed(egui::Key::F5)){self.playlist=true;}
             if ctx.input(|i|i.key_pressed(egui::Key::F6)){self.rack_open=!self.rack_open;}
             if ctx.input(|i|i.key_pressed(egui::Key::F7)){self.piano_open=!self.piano_open;}
@@ -140,6 +152,8 @@ impl eframe::App for Studio {
                     if ui.button("Exit").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
                 ui.menu_button("Edit", |ui| {
+                    if ui.button("Undo (Ctrl+Z)").clicked(){self.history(false);}
+                    if ui.button("Redo (Ctrl+Y)").clicked(){self.history(true);}
                     if ui.button("Clear selected pattern").clicked() {
                         for i in 0..self.steps { if self.send(Command::Step(self.selected,i,false)) { self.pattern[self.selected][i]=false; } }
                     }
