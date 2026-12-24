@@ -1,3 +1,5 @@
+mod ui;
+use ui::toolbar_icon;
 mod tempo_map;
 mod midi;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -26,18 +28,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
-        let mut style = (*cc.egui_ctx.style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = egui::Color32::from_rgb(30,36,39);
-        style.visuals.window_fill=egui::Color32::from_rgb(43,50,53);
-        style.visuals.widgets.inactive.bg_fill=egui::Color32::from_rgb(48,56,59);
-        style.visuals.widgets.hovered.bg_fill=egui::Color32::from_rgb(67,78,81);
-        style.visuals.selection.bg_fill = egui::Color32::from_rgb(174,110,49);
-        style.visuals.extreme_bg_color = egui::Color32::from_rgb(15,22,24);
-        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(174,110,49);
-        style.spacing.item_spacing = egui::vec2(3.0,3.0);
-        style.spacing.button_padding = egui::vec2(5.0,2.0);
-        cc.egui_ctx.set_style(style);
+        ui::apply_theme(&cc.egui_ctx);
         let mut studio=Studio::new();
         if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.midi_filter=p.midi_filter.min(16);studio.midi_fixed_route=p.midi_fixed_route;studio.midi_route=p.midi_route.map(|i|i.min(31));studio.mixer_docked=p.mixer_docked;studio.piano_docked=p.piano_docked;studio.workspace_tab=p.workspace_tab.min(2);studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
         studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
@@ -610,16 +601,17 @@ impl eframe::App for Studio {
                 if toolbar_icon(ui,1,false,"Stop").clicked(){self.send(Command::Stop);}
                 if ui.selectable_label(self.midi_record,"REC").on_hover_text("Record MIDI notes").clicked(){self.midi_record=!self.midi_record;}
                 ui.separator();
-                if toolbar_icon(ui,2,self.playlist,"Playlist (F5)").clicked(){self.playlist=true;} if toolbar_icon(ui,3,self.rack_open,"Channel Rack (F6)").clicked(){self.rack_open=!self.rack_open;} if toolbar_icon(ui,4,self.piano_open,"Piano Roll (F7)").clicked(){self.piano_open=!self.piano_open;} if toolbar_icon(ui,5,self.mixer_open,"Mixer (F9)").clicked(){self.mixer_open=!self.mixer_open;} if toolbar_icon(ui,6,self.synth_open,"FL Rust Synth").clicked(){self.synth_open=!self.synth_open;}
-                ui.separator();
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
                 let step=self.meter.step.load(Ordering::Relaxed).saturating_sub(1);
                 let secs=step as f64*15.0/self.bpm;
-                ui.label(egui::RichText::new(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64)).monospace().size(24.0).color(egui::Color32::from_rgb(190,215,220)));
-                ui.separator();
-                let mut bpm = self.bpm;
-                if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)) { self.bpm=bpm; }
+                ui.label(egui::RichText::new(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64)).monospace().size(24.0));
+                let mut bpm=self.bpm;
+                if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)){self.bpm=bpm;}
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if toolbar_icon(ui,2,self.playlist,"Playlist (F5)").clicked(){self.playlist=true;} if toolbar_icon(ui,3,self.rack_open,"Channel Rack (F6)").clicked(){self.rack_open=!self.rack_open;} if toolbar_icon(ui,4,self.piano_open,"Piano Roll (F7)").clicked(){self.piano_open=!self.piano_open;} if toolbar_icon(ui,5,self.mixer_open,"Mixer (F9)").clicked(){self.mixer_open=!self.mixer_open;} if toolbar_icon(ui,6,self.synth_open,"FL Rust Synth").clicked(){self.synth_open=!self.synth_open;}
                 ui.separator();
                 let mut selected=self.pattern_id;
                 egui::ComboBox::from_id_salt("transport_pattern").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{for (i,name) in self.pattern_names.iter().enumerate(){ui.selectable_value(&mut selected,i,name);}});
@@ -727,7 +719,7 @@ impl eframe::App for Studio {
             ui.horizontal(|ui|{ui.selectable_value(&mut self.workspace_tab,0,"Playlist");if self.piano_open&&self.piano_docked{ui.selectable_value(&mut self.workspace_tab,1,"Piano Roll");}if self.mixer_open&&self.mixer_docked{ui.selectable_value(&mut self.workspace_tab,2,"Mixer");}});
             if self.workspace_tab==1&&self.piano_open&&self.piano_docked{self.piano_ui(ui);return;}if self.workspace_tab==2&&self.mixer_open&&self.mixer_docked{self.mixer_ui(ui);return;}self.workspace_tab=0;
                 ui.label(egui::RichText::new("Playlist — Arrangement").strong());
-                ui.label("Click to place selected pattern; right-click to remove; drag to move.");
+                ui.label(egui::RichText::new("Draw / Move").small()).on_hover_text("Click to place selected pattern; right-click to remove; drag to move.");
                 ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=40.0;
@@ -739,9 +731,9 @@ impl eframe::App for Studio {
                         let y=r.top()+t as f32*h;
                         if y+h<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
                         p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
-                        for bar in 0..16 {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_gray(if bar%2==0{35}else{42}));}
+                        for bar in ui::visible_bars(r.left()+80.0,16.0*w,ui.clip_rect()) {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_rgb(if bar%2==0{34}else{39},if bar%2==0{42}else{47},if bar%2==0{45}else{50}));}
                     }
-                    for step in 0..=4096 {let x=r.left()+80.0+step as f32*w;if x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
+                    for step in ui::visible_steps(r.left()+80.0,w,ui.clip_rect()) {let x=r.left()+80.0+step as f32*w;if x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
                     for c in &self.clips{
                         let len=if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps};
                         let rect=egui::Rect::from_min_size(egui::pos2(r.left()+80.0+c.start as f32*w,r.top()+c.track as f32*h),egui::vec2(len as f32*w-2.0,h-3.0));
@@ -883,10 +875,6 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  }
 }
 
-fn toolbar_icon(ui:&mut egui::Ui,kind:usize,active:bool,tip:&str)->egui::Response{
- let (r,response)=ui.allocate_exact_size(egui::vec2(29.0,29.0),egui::Sense::click());let p=ui.painter();let color=egui::Color32::from_gray(220);let s=egui::Stroke::new(1.5,color);p.rect_filled(r,3.0,if active{egui::Color32::from_rgb(174,110,49)}else if response.hovered(){egui::Color32::from_gray(75)}else{egui::Color32::from_gray(48)});let q=|x:f32,y:f32|r.min+egui::vec2(x,y);
- match kind{0=>{p.add(egui::Shape::convex_polygon(vec![q(10.0,7.0),q(10.0,22.0),q(22.0,14.5)],color,egui::Stroke::NONE));},1=>{p.rect_filled(egui::Rect::from_min_max(q(9.0,9.0),q(20.0,20.0)),1.0,color);},2|3=>{for i in 0..3{let y=8.0+i as f32*6.0;p.line_segment([q(6.0,y),q(23.0,y)],s);if kind==3{p.rect_filled(egui::Rect::from_min_size(q(8.0+i as f32*5.0,y-2.0),egui::vec2(4.0,4.0)),0.0,color);}}},4=>{for i in 0..4{let x=6.0+i as f32*5.0;p.line_segment([q(x,6.0),q(x,23.0)],s);}p.line_segment([q(6.0,23.0),q(21.0,23.0)],s);},5=>{for i in 0..3{let x=8.0+i as f32*6.0;let y=9.0+i as f32*4.0;p.line_segment([q(x,5.0),q(x,24.0)],s);p.rect_filled(egui::Rect::from_center_size(q(x,y),egui::vec2(5.0,4.0)),1.0,color);}},_=>{p.add(egui::Shape::line((0..21).map(|i|q(4.0+i as f32,14.0+(i as f32*0.65).sin()*7.0)).collect(),s));}}response.on_hover_text(tip)
-}
 
 fn recovery_path()->std::path::PathBuf{std::env::temp_dir().join("FLRust-untitled-recovery.flrust")}
 
