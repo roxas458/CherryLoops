@@ -6,8 +6,8 @@ use fl_rust_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSetting
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
-struct Meter { rate:AtomicU32, step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
-impl Default for Meter {fn default()->Self{Self{rate:AtomicU32::new(48000),step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
+struct Meter { dsp_load:AtomicU32, rate:AtomicU32, step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
+impl Default for Meter {fn default()->Self{Self{dsp_load:AtomicU32::new(0),rate:AtomicU32::new(48000),step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
     Restore(Box<Engine>),
     Synth(usize,Option<Synth>),
@@ -50,6 +50,7 @@ struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNo
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    resources:sysinfo::System,resource_at:std::time::Instant,cpu_percent:f32,ram_bytes:u64,
     browser_cache:BrowserCache,
     mixer_docked:bool,piano_docked:bool,workspace_tab:usize,
     rack_docked:bool,rack_compact:bool,
@@ -91,7 +92,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -474,6 +475,7 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){let path=self.project_path.as_ref().map(|p|p.with_extension("autosave.flrust")).unwrap_or_else(recovery_path);if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let tmp=path.with_extension("tmp");if let Err(e)=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,&path)){self.status=format!("Autosave failed: {e}");}}}}
+        if self.resource_at.elapsed().as_secs()>=1{self.resource_at=std::time::Instant::now();if let Ok(pid)=sysinfo::get_current_pid(){self.resources.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]),true);if let Some(p)=self.resources.process(pid){self.cpu_percent=p.cpu_usage();self.ram_bytes=p.memory();}}}
         ctx.request_repaint_after(std::time::Duration::from_secs(120));
         if !ctx.wants_keyboard_input(){
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::N)){self.new_project();}
@@ -566,7 +568,7 @@ impl eframe::App for Studio {
                 if let Some(path)=load { self.load_sample(self.selected,path); }}
             });
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {ui.horizontal_wrapped(|ui|{ui.label(&self.status);ui.separator();ui.label(format!("CPU {:.1}% (one core = 100%)",self.cpu_percent));ui.label(format!("RAM {:.1} MiB",self.ram_bytes as f64/1048576.0));let load=f32::from_bits(self.meter.dsp_load.load(Ordering::Relaxed));ui.label(format!("DSP {:.1}%",load));});});
         let mut rack_open=self.rack_open;
         if rack_open&&!self.rack_docked{egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).default_size([900.0,540.0]).show(ctx,|ui|self.rack_ui(ui));}
         self.rack_open=rack_open;
@@ -707,7 +709,10 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
     let mut engine=Box::new(Engine::new(config.sample_rate.0,120.0));
     engine.stop();
     let channels=config.channels as usize;
+    let rate=config.sample_rate.0 as f64;
+    let mut smoothed=0.0_f32;
     device.build_output_stream(config,move |data:&mut [T],_|{
+        let started=std::time::Instant::now();
         for _ in 0..64 {
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
@@ -734,6 +739,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
         meter.left.store(peak[0].to_bits(), Ordering::Relaxed);
         meter.right.store(peak[1].to_bits(), Ordering::Relaxed);
         meter.step.store(engine.current_step().map_or(0, |s| s as u32 + 1), Ordering::Relaxed);
+        let frames=data.len()/channels;if frames>0{let load=callback_load(started.elapsed().as_secs_f64(),frames,rate);smoothed=smoothed*0.9+load*0.1;meter.dsp_load.store(smoothed.to_bits(),Ordering::Relaxed);}
     },|err|eprintln!("Audio error: {err}"),None)
 }
 
@@ -803,3 +809,6 @@ fn recovery_path()->std::path::PathBuf{std::env::temp_dir().join("FLRust-untitle
 
 fn move_group(original:&[PianoNote],indices:&[usize],dx:i32,dy:i32,steps:usize)->Vec<PianoNote>{let mut out=original.to_vec();let mut x=dx;let mut y=dy;for &i in indices{if let Some(n)=original.get(i){x=x.clamp(-(n.step as i32),steps.saturating_sub(n.step+n.length) as i32);y=y.clamp(21-n.key as i32,108-n.key as i32);}}for &i in indices{if let Some(n)=out.get_mut(i){n.step=(n.step as i32+x) as usize;n.key=(n.key as i32+y) as u8;}}out}
 #[cfg(test)] mod editing_tests{use super::*;#[test]fn group_preserves_intervals(){let notes=[PianoNote{key:60,step:2,length:1,velocity:0.8},PianoNote{key:64,step:6,length:2,velocity:0.7}];let moved=move_group(&notes,&[0,1],99,99,16);assert_eq!(moved[1].step,14);assert_eq!(moved[1].step-moved[0].step,4);assert_eq!(moved[1].key,108);assert_eq!(moved[1].key-moved[0].key,4);}}
+
+fn callback_load(seconds:f64,frames:usize,rate:f64)->f32{if frames==0||rate<=0.0{return 0.0;} (seconds*rate/frames as f64*100.0) as f32}
+#[cfg(test)] mod resource_tests{use super::callback_load;#[test]fn callback_budget(){assert!((callback_load(0.005,480,48000.0)-50.0).abs()<0.001);assert_eq!(callback_load(0.0,0,48000.0),0.0);assert!(callback_load(0.02,480,48000.0)>100.0);}}
