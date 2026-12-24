@@ -43,9 +43,9 @@ struct Workspace {folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bo
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
-struct ProjectFile {format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
+struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
-    project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
+    saved_snapshot:Option<Vec<u8>>,last_backup:std::time::Instant,drums:[Option<usize>;32],project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
     undo:Vec<(usize,usize,Vec<PianoNote>)>,redo:Vec<(usize,usize,Vec<PianoNote>)>,clipboard:Vec<PianoNote>,
     rack_open:bool,synth_open:bool,low_performance:bool,browser_tab:usize,piano_zoom:f32,piano_tool:usize,
     synths:[Option<Synth>;32],
@@ -81,7 +81,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -97,26 +97,35 @@ impl Studio {
     }
     fn load_sample(&mut self,ch:usize,path:std::path::PathBuf) {
         match Sample::load(&path) {
-            Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.sample_paths[ch]=Some(path.clone()); self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
+            Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.drums[ch]=None;self.sample_paths[ch]=Some(path.clone()); self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
             Err(e)=>self.status=e.to_string(),
         }
     }
     fn project_data(&self)->ProjectFile{
         let patterns=self.bank.iter().enumerate().map(|(i,p)|{let p=if i==self.pattern_id{self.snapshot()}else{*p};ProjectPattern{steps:p.steps,triggers:p.triggers.iter().map(|r|r.to_vec()).collect(),notes:p.notes.iter().map(|r|r.iter().flatten().copied().collect()).collect()}}).collect();
-        ProjectFile{format_version:1,bpm:self.bpm,patterns,pattern_names:self.pattern_names.clone(),clips:self.clips.clone(),names:self.names.to_vec(),active:self.active.to_vec(),gain:self.gain.to_vec(),pan:self.pan.to_vec(),routing:self.routing.to_vec(),mixer:self.mixer.to_vec(),effects:self.effects.iter().map(|r|r.to_vec()).collect(),synths:self.synths.to_vec(),sampler:self.settings.to_vec(),sample_paths:self.sample_paths.to_vec()}
+        ProjectFile{drums:self.drums.to_vec(),pitch:self.pitch.to_vec(),muted:self.muted.to_vec(),solo:self.solo.to_vec(),format_version:1,bpm:self.bpm,patterns,pattern_names:self.pattern_names.clone(),clips:self.clips.clone(),names:self.names.to_vec(),active:self.active.to_vec(),gain:self.gain.to_vec(),pan:self.pan.to_vec(),routing:self.routing.to_vec(),mixer:self.mixer.to_vec(),effects:self.effects.iter().map(|r|r.to_vec()).collect(),synths:self.synths.to_vec(),sampler:self.settings.to_vec(),sample_paths:self.sample_paths.to_vec()}
     }
     fn save_project(&mut self,as_new:bool){
         let path=if as_new||self.project_path.is_none(){rfd::FileDialog::new().add_filter("FL Rust project",&["flrust"]).set_file_name("Untitled.flrust").save_file()}else{self.project_path.clone()};
         let Some(mut path)=path else{return;};if path.extension().is_none(){path.set_extension("flrust");}
         let result=(||->Result<(),Box<dyn std::error::Error>>{let bytes=serde_json::to_vec_pretty(&self.project_data())?;let temp=path.with_extension("flrust.tmp");std::fs::write(&temp,bytes)?;if path.exists(){std::fs::copy(&path,path.with_extension("flrust.bak"))?;}std::fs::rename(&temp,&path)?;Ok(())})();
-        match result{Ok(())=>{self.status=format!("Saved {}",path.display());self.project_path=Some(path);},Err(e)=>self.status=format!("Save failed: {e}")}
+        match result{Ok(())=>{self.status=format!("Saved {}",path.display());self.project_path=Some(path);self.saved_snapshot=serde_json::to_vec(&self.project_data()).ok();},Err(e)=>self.status=format!("Save failed: {e}")}
+    }
+    fn dirty(&self)->bool{serde_json::to_vec(&self.project_data()).ok()!=self.saved_snapshot}
+    fn confirm_replace(&self)->bool{!self.dirty()||rfd::MessageDialog::new().set_title("Unsaved project").set_description("Discard unsaved changes? Save your project first if needed.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes}
+    fn new_project(&mut self){
+        if !self.confirm_replace(){return;}
+        let p=ProjectFile{format_version:1,drums:vec![None;32],pitch:vec![0.0;32],muted:vec![false;32],solo:vec![false;32],bpm:120.0,patterns:vec![ProjectPattern{steps:16,triggers:vec![vec![false;64];32],notes:vec![Vec::new();32]}],pattern_names:vec!["Pattern 01".into()],clips:Vec::new(),names:(1..=32).map(|i|format!("Channel {i}")).collect(),active:(0..32).map(|i|i<4).collect(),gain:vec![0.15;32],pan:vec![0.0;32],routing:(0..32).collect(),mixer:vec![MixerStrip::default();33],effects:vec![vec![Fx::default();8];33],synths:vec![None;32],sampler:vec![SamplerSettings::default();32],sample_paths:vec![None;32]};
+        match self.restore_project(p,std::path::Path::new("Untitled.flrust")){Ok(())=>{self.project_path=None;self.saved_snapshot=serde_json::to_vec(&self.project_data()).ok();self.status="New project".into();},Err(e)=>self.status=e}
     }
     fn open_project(&mut self){
+        if !self.confirm_replace(){return;}
         let Some(path)=rfd::FileDialog::new().add_filter("FL Rust project",&["flrust"]).pick_file() else{return;};
         let result=(||->Result<ProjectFile,Box<dyn std::error::Error>>{if std::fs::metadata(&path)?.len()>32*1024*1024{return Err("Project too large".into());}Ok(serde_json::from_slice(&std::fs::read(&path)?)?)})();
-        match result{Ok(p)=>match self.restore_project(p,&path){Ok(())=>self.project_path=Some(path),Err(e)=>self.status=format!("Open failed: {e}")},Err(e)=>self.status=format!("Open failed: {e}")}
+        match result{Ok(p)=>match self.restore_project(p,&path){Ok(())=>{self.project_path=Some(path);self.saved_snapshot=serde_json::to_vec(&self.project_data()).ok();},Err(e)=>self.status=format!("Open failed: {e}")},Err(e)=>self.status=format!("Open failed: {e}")}
     }
     fn restore_project(&mut self,p:ProjectFile,path:&std::path::Path)->Result<(),String>{
+        if [p.drums.len(),p.pitch.len(),p.muted.len(),p.solo.len()].iter().any(|&n|n!=0&&n!=32)||p.drums.iter().flatten().any(|&d|d>=4)||p.pitch.iter().any(|v|!(-24.0..=24.0).contains(v)){return Err("Invalid channel metadata".into());}
         if p.format_version!=1 || !(20.0..=300.0).contains(&p.bpm) || p.patterns.is_empty() || p.patterns.len()>16 || p.pattern_names.len()!=p.patterns.len() || p.clips.len()>128 || [p.names.len(),p.active.len(),p.gain.len(),p.pan.len(),p.routing.len(),p.synths.len(),p.sampler.len(),p.sample_paths.len()].iter().any(|&n|n!=32) || p.mixer.len()!=33 || p.effects.len()!=33 || p.effects.iter().any(|r|r.len()!=8){return Err("Invalid project dimensions or version".into());}
         let mut bank=Vec::new();
         for src in &p.patterns{
@@ -126,13 +135,13 @@ impl Studio {
         if p.clips.iter().any(|c|c.pattern>=bank.len()||c.track>=128||c.start>=256){return Err("Invalid playlist clip".into());}
         let mut engine=Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed),p.bpm));
         let mut waves=std::array::from_fn(|_|Vec::new());let mut info=[(0,0);32];let mut missing=0;
-        for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);},Err(_)=>missing+=1}}}}
+        for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}engine.set_pitch(ch,p.pitch.get(ch).copied().unwrap_or(0.0));engine.set_mute(ch,p.muted.get(ch).copied().unwrap_or(false));engine.set_solo(ch,p.solo.get(ch).copied().unwrap_or(false));if let Some(kind)=p.drums.get(ch).copied().flatten(){let s=drum(kind);waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);}else if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);},Err(_)=>missing+=1}}}}
         for bus in 0..33{if !engine.set_mixer(bus,p.mixer[bus]){return Err("Invalid mixer".into());}for slot in 0..8{if !engine.set_fx(bus,slot,p.effects[bus][slot]){return Err("Invalid effect".into());}}}
         for (i,pat) in bank.iter().enumerate(){if !engine.store_pattern(i,*pat){return Err("Invalid pattern bank".into());}}
         let mut clips=[None;128];for (i,c) in p.clips.iter().enumerate(){clips[i]=Some(*c);}if !engine.set_arrangement(clips)||!engine.select_pattern(0){return Err("Invalid arrangement".into());}
         if !self.send(Command::Restore(engine)){return Err("Audio command queue unavailable".into());}
         self.bpm=p.bpm;self.bank=bank;self.pattern_names=p.pattern_names;self.pattern_id=0;self.steps=self.bank[0].steps;self.pattern=self.bank[0].triggers;self.notes=std::array::from_fn(|ch|self.bank[0].notes[ch].iter().flatten().copied().collect());self.clips=p.clips;
-        self.names=p.names.try_into().unwrap();self.active.copy_from_slice(&p.active);self.gain.copy_from_slice(&p.gain);self.pan.copy_from_slice(&p.pan);self.routing.copy_from_slice(&p.routing);self.mixer.copy_from_slice(&p.mixer);for bus in 0..33{self.effects[bus].copy_from_slice(&p.effects[bus]);}self.synths.copy_from_slice(&p.synths);self.settings.copy_from_slice(&p.sampler);self.sample_paths=p.sample_paths.try_into().unwrap();self.waves=waves;self.info=info;self.pitch=[0.0;32];self.muted=[false;32];self.solo=[false;32];self.song=false;self.looping=true;self.selected=self.active.iter().position(|v|*v).unwrap_or(0);self.undo.clear();self.redo.clear();self.note_selected=None;self.note_drag=None;self.clip_drag=None;self.status=format!("Project loaded; missing samples: {missing}");Ok(())
+        self.names=p.names.try_into().unwrap();self.active.copy_from_slice(&p.active);self.gain.copy_from_slice(&p.gain);self.pan.copy_from_slice(&p.pan);self.routing.copy_from_slice(&p.routing);self.mixer.copy_from_slice(&p.mixer);for bus in 0..33{self.effects[bus].copy_from_slice(&p.effects[bus]);}self.synths.copy_from_slice(&p.synths);self.settings.copy_from_slice(&p.sampler);self.sample_paths=p.sample_paths.try_into().unwrap();self.waves=waves;self.info=info;self.drums=std::array::from_fn(|i|p.drums.get(i).copied().flatten());self.pitch=std::array::from_fn(|i|p.pitch.get(i).copied().unwrap_or(0.0));self.muted=std::array::from_fn(|i|p.muted.get(i).copied().unwrap_or(false));self.solo=std::array::from_fn(|i|p.solo.get(i).copied().unwrap_or(false));self.song=false;self.looping=true;self.selected=self.active.iter().position(|v|*v).unwrap_or(0);self.undo.clear();self.redo.clear();self.note_selected=None;self.note_drag=None;self.clip_drag=None;self.status=format!("Project loaded; missing samples: {missing}");Ok(())
     }
     fn snapshot(&self)->Pattern{
         let mut p=Pattern::default();p.steps=self.steps;p.triggers=self.pattern;
@@ -172,7 +181,10 @@ impl eframe::App for Studio {
     fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
+        if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){if let Some(path)=&self.project_path{if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let _=std::fs::write(path.with_extension("autosave.flrust"),bytes);}}}}
+        ctx.request_repaint_after(std::time::Duration::from_secs(120));
         if !ctx.wants_keyboard_input(){
+            if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::N)){self.new_project();}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::O)){self.open_project();}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::S)){self.save_project(ctx.input(|i|i.modifiers.shift));}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Z)){self.history(ctx.input(|i|i.modifiers.shift));}
@@ -189,6 +201,7 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("New Project").clicked(){self.new_project();ui.close_menu();}
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
                     if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
@@ -274,7 +287,7 @@ impl eframe::App for Studio {
                             self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
                         }
                         let sample=drum(ch); let wave=waveform(&sample); let info=(sample.frames.len(),sample.rate);
-                        if self.send(Command::Load(ch,sample)) { self.sample_paths[ch]=None; self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
+                        if self.send(Command::Load(ch,sample)) { self.drums[ch]=Some(ch);self.sample_paths[ch]=None; self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
                     }
                 }
                 for n in [16,32,64] {
@@ -282,7 +295,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.sample_paths[ch]=None; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.drums[ch]=None;self.sample_paths[ch]=None; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
