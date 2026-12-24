@@ -194,6 +194,20 @@ impl Studio {
         else if kind==128||kind==144{if let Some((ch,start,velocity))=self.midi_held.remove(&(channel,key)){if self.midi_sustain[channel as usize]{if !self.midi_deferred.contains(&(channel,ch,key)){self.midi_deferred.push((channel,ch,key));}}else{self.send(Command::LiveOff(ch,key));}if self.midi_record&&(21..=108).contains(&key)&&self.notes[ch].len()<128{let end=(self.meter.step.load(Ordering::Relaxed).saturating_sub(1) as usize)%self.steps;let mut notes=self.notes[ch].clone();notes.push(PianoNote{key,step:start,length:end.saturating_sub(start).max(1).min(self.steps-start),velocity});self.commit_notes(ch,notes);}}}
         }
     }
+    fn import_midi_tracks(&mut self){
+        let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file()else{return;};
+        let result=(||->Result<_,String>{if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>8*1024*1024{return Err("MIDI file too large".into());}midi::import_tracks(&std::fs::read(path).map_err(|e|e.to_string())?,self.steps)})();
+        let tracks=match result{Ok(t)=>t,Err(e)=>{self.status=e;return;}};
+        let slots:Vec<_>=(0..32).filter(|&ch|!self.active[ch]).collect();
+        if tracks.len()>slots.len(){self.status="Not enough free Channel Rack slots".into();return;}
+        let total=tracks.len();let mut imported=0;
+        for ((name,notes),ch) in tracks.into_iter().zip(slots){
+            if !self.send(Command::Active(ch,true)){break;}
+            self.active[ch]=true;self.names[ch]=name;self.pattern[ch]=[false;64];self.notes[ch].clear();self.sample_paths[ch]=None;self.drums[ch]=None;self.synths[ch]=None;self.waves[ch].clear();self.info[ch]=(0,0);
+            self.commit_notes(ch,notes.clone());if self.notes[ch]!=notes{break;}imported+=1;self.selected=ch;
+        }
+        self.rack_open=true;self.piano_open=true;self.status=format!("Imported {imported}/{total} MIDI groups");
+    }
     fn import_midi(&mut self){
         if let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file(){
             let result=(||->Result<Vec<PianoNote>,String>{if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>8*1024*1024{return Err("MIDI file too large".into());}midi::import(&std::fs::read(&path).map_err(|e|e.to_string())?,self.steps)})();
@@ -525,6 +539,7 @@ impl eframe::App for Studio {
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
                     if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
+                    if ui.button("Import MIDI tracks...").clicked(){self.import_midi_tracks();ui.close_menu();}
                     if ui.button("Import MIDI into channel...").clicked(){self.import_midi();ui.close_menu();}
                     if ui.button("Export channel MIDI...").clicked(){self.export_midi();ui.close_menu();}
                     if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
