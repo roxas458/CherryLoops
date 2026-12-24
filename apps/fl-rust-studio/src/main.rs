@@ -249,20 +249,20 @@ impl Studio {
                                 ui.label(egui::RichText::new(if bus==32{"Master".into()}else{format!("Insert {}",bus+1)}).strong().color(if bus==32{egui::Color32::GOLD}else if self.routing[self.selected]==bus{egui::Color32::LIGHT_GREEN}else{egui::Color32::LIGHT_GRAY}));
                                 ui.horizontal(|ui|{
                                     let mut db=20.0*strip.gain.max(0.001).log10();
-                                    if ui.add(egui::Slider::new(&mut db,-60.0..=6.0).vertical().suffix(" dB")).changed(){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
+                                    if mixer_fader(ui,&mut db){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
                                     ui.vertical(|ui|{for label in ["+6","0","-12","-24","-48","-60"]{ui.small(label);}});
                                     for k in 0..2 {
                                         let peak=f32::from_bits(self.meter.buses[bus][k].load(Ordering::Relaxed));
                                         let (r,_)=ui.allocate_exact_size(egui::vec2(10.0,150.0),egui::Sense::hover());
                                         ui.painter().rect_filled(r,2.0,egui::Color32::from_gray(25));
                                         let h=((20.0*peak.max(0.001).log10()+60.0)/60.0).clamp(0.0,1.0)*r.height();
-                                        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(),r.bottom()-h),r.right_bottom()),2.0,if peak>=1.0{egui::Color32::RED}else{egui::Color32::from_rgb(70,190,120)});
+                                        for segment in 0..30 {let y=r.bottom()-(segment+1) as f32*5.0;if (segment+1) as f32*5.0<=h{ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(r.width(),4.0)),0.0,if segment>=28{egui::Color32::RED}else if segment>=23{egui::Color32::GOLD}else{egui::Color32::from_rgb(70,190,120)});}}
                                     }
                                 });
                                 changed|=knob(ui,&mut strip.pan,-1.0,1.0,"Pan");
                                 changed|=ui.checkbox(&mut strip.mute,"Mute").changed();
                                 if bus!=32{changed|=ui.checkbox(&mut strip.solo,"Solo").changed();}
-                                ui.separator();ui.label("FX 1 / EQ");
+                                if bus!=32{ui.small(format!("{} routed channels",self.routing.iter().enumerate().filter(|(ch,b)|self.active[*ch]&&**b==bus).count()));}ui.separator();ui.label("FX 1 / EQ");
                                 changed|=ui.checkbox(&mut strip.eq_enabled,"Enabled").changed();
                                 for (i,name) in ["Low","Mid","High"].into_iter().enumerate(){changed|=ui.add(egui::DragValue::new(&mut strip.eq[i]).range(-12.0..=12.0).prefix(name).suffix(" dB").speed(0.1)).changed();}
                                 for slot in 0..8 {
@@ -389,10 +389,10 @@ impl Studio {
                     if response.drag_stopped(){self.note_drag=None;self.group_drag=None;self.selection_origin=None;}
                 });
                     ui.separator();
-                    ui.label("Velocity");
+                    ui.horizontal(|ui|{ui.label(egui::RichText::new("VELOCITY").strong());if ui.button("Normalize selected").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{if let Some(n)=notes.get_mut(i){n.velocity=0.8;}}self.commit_notes(ch,notes);}});
                     let (vr,edit)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),100.0),egui::Sense::click_and_drag());
                     ui.painter().rect_filled(vr,2.0,egui::Color32::from_gray(24));
-                    for n in &self.notes[ch]{let x=vr.left()+64.0-offset+n.step as f32*cell.x;let y=vr.bottom()-n.velocity*vr.height();if x<vr.left()+64.0||x>vr.right(){continue;}ui.painter().line_segment([egui::pos2(x,vr.bottom()),egui::pos2(x,y)],egui::Stroke::new(3.0,egui::Color32::LIGHT_GREEN));}
+                    for level in [0.25,0.5,0.75,1.0]{let y=vr.bottom()-level*vr.height();ui.painter().line_segment([egui::pos2(vr.left()+64.0,y),egui::pos2(vr.right(),y)],egui::Stroke::new(0.5,egui::Color32::DARK_GRAY));ui.painter().text(egui::pos2(vr.left()+4.0,y),egui::Align2::LEFT_TOP,format!("{:.0}%",level*100.0),egui::FontId::monospace(10.0),egui::Color32::GRAY);}for (index,n) in self.notes[ch].iter().enumerate(){let x=vr.left()+64.0-offset+n.step as f32*cell.x;let y=vr.bottom()-n.velocity*vr.height();if x<vr.left()+64.0||x>vr.right(){continue;}ui.painter().line_segment([egui::pos2(x,vr.bottom()),egui::pos2(x,y)],egui::Stroke::new(3.0,if self.multi.contains(&index){egui::Color32::GOLD}else{egui::Color32::LIGHT_GREEN}));}
                     if (edit.clicked()||edit.dragged()) && let Some(pos)=edit.interact_pointer_pos(){if pos.x>=vr.left()+64.0{let step=((pos.x-vr.left()-64.0+offset)/cell.x) as usize;let velocity=((vr.bottom()-pos.y)/vr.height()).clamp(0.0,1.0);let mut notes=self.notes[ch].clone();for n in &mut notes{if n.step==step{n.velocity=velocity;}}if notes!=self.notes[ch]{self.commit_notes(ch,notes);}}}
 
     }
@@ -447,7 +447,7 @@ impl Studio {
                 ui.horizontal(|ui| {
                     let channel_color=if self.synths[ch].is_some(){egui::Color32::from_rgb(112,180,220)}else if self.drums[ch].is_some(){egui::Color32::from_rgb(224,156,95)}else if self.sample_paths[ch].is_some(){egui::Color32::from_rgb(125,194,150)}else{egui::Color32::GRAY};
                     let target=ui.selectable_label(self.selected == ch, egui::RichText::new(format!("{:02}",ch+1)).color(channel_color));
-                    if target.clicked(){self.selected=ch;}
+                    if target.clicked(){self.selected=ch;}target.context_menu(|ui|{if ui.button("Open Piano Roll").clicked(){self.selected=ch;self.piano_open=true;ui.close_menu();}if ui.button("Open Mixer").clicked(){self.selected=ch;self.mixer_open=true;ui.close_menu();}if ui.button("Preview channel").clicked(){self.send(Command::Preview(ch));ui.close_menu();}});
                     if let Some(path)=target.dnd_release_payload::<std::path::PathBuf>(){self.load_sample(ch,(*path).clone());}
                     if ui.add_sized([if self.rack_compact{84.0}else{120.0},22.0],egui::Button::new(&self.names[ch])).clicked() { self.selected=ch;
                         if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
@@ -646,7 +646,7 @@ impl eframe::App for Studio {
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {ui.horizontal_wrapped(|ui|{ui.label(&self.status);ui.separator();ui.label(format!("CPU {:.1}% (one core = 100%)",self.cpu_percent));ui.label(format!("RAM {:.1} MiB",self.ram_bytes as f64/1048576.0));let load=f32::from_bits(self.meter.dsp_load.load(Ordering::Relaxed));ui.label(format!("DSP {:.1}%",load));});});
         let mut rack_open=self.rack_open;
-        if rack_open&&!self.rack_docked{egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).default_size([900.0,540.0]).show(ctx,|ui|self.rack_ui(ui));}
+        if rack_open&&!self.rack_docked{egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).resizable(true).min_width(360.0).default_size([900.0,540.0]).show(ctx,|ui|self.rack_ui(ui));}
         self.rack_open=rack_open;
             let mut synth_open=self.synth_open;
             if synth_open {egui::Window::new("FL Rust Synth").open(&mut synth_open).default_width(500.0).show(ctx,|ui|{
@@ -695,7 +695,7 @@ impl eframe::App for Studio {
             self.synth_open=synth_open;
 
         let mut mixer_open=self.mixer_open;
-        if mixer_open&&!self.mixer_docked{egui::Window::new("Mixer").open(&mut mixer_open).movable(!self.mixer_pin).default_size([1050.0,480.0]).show(ctx,|ui|self.mixer_ui(ui));}
+        if mixer_open&&!self.mixer_docked{egui::Window::new("Mixer").open(&mut mixer_open).movable(!self.mixer_pin).resizable(true).min_width(360.0).default_size([1050.0,480.0]).show(ctx,|ui|self.mixer_ui(ui));}
         self.mixer_open=mixer_open;
         if let Some((bus,slot))=self.fx_editor {
             let mut open=true;let mut fx=self.effects[bus][slot];
@@ -911,3 +911,9 @@ fn midi_record_grid(start:usize,duration_us:u64,bpm:f64,offset_ms:f32,steps:usiz
 fn in_scale(key:u8,root:usize,mode:usize)->bool{let pitch=(key as usize+12-root%12)%12;match mode{1=>[0,2,4,5,7,9,11].contains(&pitch),2=>[0,2,3,5,7,8,10].contains(&pitch),_=>true}}
 fn quantize_step(step:usize,length:usize,steps:usize,grid:usize)->usize{let grid=grid.max(1);((step+grid/2)/grid*grid).min(steps.saturating_sub(length))}
 #[cfg(test)]mod piano_tools_tests{use super::*;#[test]fn scales(){assert!(in_scale(60,0,1));assert!(!in_scale(61,0,1));assert!(in_scale(63,0,2));}#[test]fn quantize_bounds(){assert_eq!(quantize_step(7,2,16,4),8);assert_eq!(quantize_step(15,2,16,4),14);}}
+
+fn mixer_fader(ui:&mut egui::Ui,db:&mut f32)->bool {
+ let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,150.0),egui::Sense::click_and_drag());let old=*db;
+ if response.double_clicked(){*db=0.0;}else if (response.clicked()||response.dragged())&&let Some(pos)=response.interact_pointer_pos(){*db=(-60.0+66.0*((r.bottom()-pos.y)/r.height()).clamp(0.0,1.0)).clamp(-60.0,6.0);}
+ let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));response.on_hover_text(format!("{:.1} dB · double click to reset",*db));old!=*db
+}
