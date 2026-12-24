@@ -35,7 +35,7 @@ pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
 pub struct MixerStrip {pub gain:f32,pub pan:f32,pub mute:bool,pub solo:bool,pub eq:[f32;3],pub eq_enabled:bool}
 impl Default for MixerStrip {fn default()->Self{Self{gain:1.0,pan:0.0,mute:false,solo:false,eq:[0.0;3],eq_enabled:false}}}
 pub struct Engine {
-    synths:[Option<synth::Synth>;32],
+    synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;8];33], processors:Vec<effects::Processor>,
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
@@ -76,7 +76,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::new(sample_rate)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::new(sample_rate)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -90,7 +90,7 @@ impl Engine {
     }
     pub fn set_channel_active(&mut self, ch: usize, active: bool) -> Option<Sample> {
         if ch>=32 || self.active[ch]==active { return None; }
-        self.synths[ch]=None; self.notes[ch]=[None;128]; for v in &mut self.poly {if v.is_some_and(|n|n.ch==ch){*v=None;}} self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
+        self.synths[ch]=None;self.last_pitch[ch]=0.0; self.notes[ch]=[None;128]; for v in &mut self.poly {if v.is_some_and(|n|n.ch==ch){*v=None;}} self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
         let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.smooth_gain=0.15; v.pan=0.0; v.pitch=1.0; v.settings=SamplerSettings::default(); v.age=0.0; v.sample.take()
     }
     pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
@@ -173,7 +173,8 @@ impl Engine {
     pub fn note_on(&mut self,ch:usize,key:u8,velocity:f32,seconds:f64)->bool {
         if ch>=32 || !self.active[ch] || key>127 || !(0.0..=1.0).contains(&velocity) || !seconds.is_finite() || seconds<=0.0{return false;}
         let i=self.poly.iter().position(Option::is_none).unwrap_or(0);
-        self.poly[i]=Some(NoteVoice{osc:synth::Osc::new((i as u32+1)*7919),ch,key,phase:0.0,pos:0.0,age:0.0,velocity,remaining:seconds,release:None}); true
+        let mut osc=synth::Osc::new((i as u32+1)*7919);osc.set_start_pitch(self.last_pitch[ch]);self.last_pitch[ch]=261.625565*2_f64.powf((key as f64-60.0)/12.0)*self.voices[ch].pitch;
+        self.poly[i]=Some(NoteVoice{osc,ch,key,phase:0.0,pos:0.0,age:0.0,velocity,remaining:seconds,release:None}); true
     }
     pub fn note_off(&mut self,ch:usize,key:u8) {
         for n in self.poly.iter_mut().flatten(){if n.ch==ch && n.key==key {n.remaining=0.0;}}
@@ -284,7 +285,7 @@ impl Engine {
                 n.release=Some((t+dt,initial)); initial*(1.0-t/duration) as f32
             } else {held};
             let ratio=2_f64.powf((n.key as f64-60.0)/12.0)*v.pitch;
-            let frame=if let Some(s)=synth {let x=n.osc.render(s,261.625565*ratio,n.age,self.sample_rate);[x;2]}else if let Some(sample)=&v.sample {
+            let frame=if let Some(s)=synth {n.osc.render_stereo(s,261.625565*ratio,n.age,self.sample_rate)}else if let Some(sample)=&v.sample {
                 let start=(cfg.start as f64*sample.frames.len() as f64).floor();
                 let end=(cfg.end as f64*sample.frames.len() as f64).ceil();
                 let span=end-start;
