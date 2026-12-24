@@ -1,4 +1,4 @@
-//! CL Synth: bounded, allocation-free oscillator voice.
+//! FL Rust Synth: bounded, allocation-free oscillator voice.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Wave { Sine, Triangle, Saw, Square }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
