@@ -50,6 +50,7 @@ struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNo
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    piano_offset:usize,
     piano_max:bool,rack_pin:bool,mixer_pin:bool,
     saved_snapshot:Option<Vec<u8>>,last_backup:std::time::Instant,drums:[Option<usize>;32],project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
     undo:Vec<(usize,usize,Vec<PianoNote>)>,redo:Vec<(usize,usize,Vec<PianoNote>)>,clipboard:Vec<PianoNote>,
@@ -87,7 +88,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -578,11 +579,19 @@ impl eframe::App for Studio {
                     ui.add(egui::Slider::new(&mut self.note_length,1..=16).text("Length (steps)"));
                     ui.add(egui::Slider::new(&mut self.note_velocity,0.0..=1.0).text("Velocity"));
                 });
-                egui::ScrollArea::both().show(ui,|ui|{
-                    let cell=egui::vec2(24.0*self.piano_zoom,20.0);
-                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,20.0),egui::Sense::hover());
-                    for step in (0..self.steps).step_by(4){ui.painter().text(egui::pos2(ruler.left()+64.0+step as f32*cell.x,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}.{}",step/16+1,step%16/4+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
-                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,88.0*cell.y),egui::Sense::click_and_drag());
+                let cell=egui::vec2(24.0*self.piano_zoom,20.0);
+                let visible_steps=((ui.available_width()-64.0)/cell.x).floor().max(1.0) as usize;
+                let max_offset=self.steps.saturating_sub(visible_steps);
+                self.piano_offset=self.piano_offset.min(max_offset);
+                ui.add(egui::Slider::new(&mut self.piano_offset,0..=max_offset).text("Horizontal scroll"));
+                let offset=self.piano_offset as f32*cell.x;
+                let grid_height=(ui.available_height()-132.0).max(100.0);
+                egui::ScrollArea::vertical().id_salt("piano_vertical").max_height(grid_height).show(ui,|ui|{
+                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),20.0),egui::Sense::hover());
+                    for step in (0..self.steps).step_by(4){ui.painter().text(egui::pos2(ruler.left()+64.0-offset+step as f32*cell.x-offset,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}.{}",step/16+1,step%16/4+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),88.0*cell.y),egui::Sense::click_and_drag());
+                    let grid_clip=egui::Rect::from_min_max(egui::pos2(r.left()+64.0,r.top()),r.max).intersect(ui.clip_rect());
+                    let grid_p=ui.painter().with_clip_rect(grid_clip);
                     let p=ui.painter();
                     for row in 0..88 {
                         let key=108-row as u8;
@@ -593,20 +602,20 @@ impl eframe::App for Studio {
                         p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(if black{44.0}else{62.0},cell.y-1.0)),1.0,color);
                         p.text(egui::pos2(r.left()+4.0,y+10.0),egui::Align2::LEFT_CENTER,format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(key%12) as usize],key/12-1),egui::FontId::proportional(11.0),if black{egui::Color32::WHITE}else{egui::Color32::BLACK});
                         for step in 0..self.steps {
-                            let x=r.left()+64.0+step as f32*cell.x;
+                            let x=r.left()+64.0-offset+step as f32*cell.x;
                             if x+cell.x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}
-                            p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {49} else {57}));
+                            grid_p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {49} else {57}));
                         }
                     }
                     for (index,n) in self.notes[ch].iter().enumerate() {
                         if !(21..=108).contains(&n.key) || n.step>=self.steps {continue;}
-                        let pos=egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(108-n.key) as f32*cell.y);
-                        p.rect_filled(egui::Rect::from_min_size(pos,egui::vec2(n.length.min(self.steps-n.step) as f32*cell.x-1.0,cell.y-2.0)),2.0,if self.multi.contains(&index){egui::Color32::GOLD}else{egui::Color32::from_rgb(50,(90.0+130.0*n.velocity) as u8,130)});
+                        let pos=egui::pos2(r.left()+64.0-offset+n.step as f32*cell.x,r.top()+(108-n.key) as f32*cell.y);
+                        grid_p.rect_filled(egui::Rect::from_min_size(pos,egui::vec2(n.length.min(self.steps-n.step) as f32*cell.x-1.0,cell.y-2.0)),2.0,if self.multi.contains(&index){egui::Color32::GOLD}else{egui::Color32::from_rgb(50,(90.0+130.0*n.velocity) as u8,130)});
                     }
                     let current=self.meter.step.load(Ordering::Relaxed);
                     if current>0 && current as usize<=self.steps {
-                        let x=r.left()+64.0+(current-1) as f32*cell.x;
-                        p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(1.5,egui::Color32::GOLD));
+                        let x=r.left()+64.0-offset+(current-1) as f32*cell.x;
+                        grid_p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(1.5,egui::Color32::GOLD));
                     }
                     if let Some(pos)=response.interact_pointer_pos() {
                         if pos.x<r.left()+64.0 && r.contains(pos) && response.clicked(){
@@ -614,7 +623,7 @@ impl eframe::App for Studio {
                             self.send(Command::Audition(ch,key,self.note_velocity));
                         }
                         if pos.x>=r.left()+64.0 && r.contains(pos) {
-                            let step=((pos.x-r.left()-64.0)/cell.x) as usize;
+                            let step=((pos.x-r.left()-64.0+offset)/cell.x) as usize;
                             let key=108-((pos.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                             let hit=self.notes[ch].iter().rposition(|n|n.key==key && step>=n.step && step<n.step+n.length);
                             if response.secondary_clicked() || (self.piano_tool==3 && (response.clicked()||response.dragged())) {
@@ -626,13 +635,13 @@ impl eframe::App for Studio {
                                 }
                             }
                             if response.drag_started() && self.piano_tool==2{self.selection_origin=Some(pos-response.drag_delta());self.multi.clear();}
-                            if self.piano_tool==2 && response.dragged(){if let Some(origin)=self.selection_origin{let area=egui::Rect::from_two_pos(origin,pos);p.rect_filled(area,0.0,egui::Color32::from_rgba_unmultiplied(220,180,60,45));self.multi=self.notes[ch].iter().enumerate().filter(|(_,n)|{let nr=egui::Rect::from_min_size(egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(108i32-n.key as i32) as f32*cell.y),egui::vec2(n.length as f32*cell.x,cell.y));area.intersects(nr)}).map(|(i,_)|i).collect();}}
+                            if self.piano_tool==2 && response.dragged(){if let Some(origin)=self.selection_origin{let area=egui::Rect::from_two_pos(origin,pos);p.rect_filled(area,0.0,egui::Color32::from_rgba_unmultiplied(220,180,60,45));self.multi=self.notes[ch].iter().enumerate().filter(|(_,n)|{let nr=egui::Rect::from_min_size(egui::pos2(r.left()+64.0-offset+n.step as f32*cell.x,r.top()+(108i32-n.key as i32) as f32*cell.y),egui::vec2(n.length as f32*cell.x,cell.y));area.intersects(nr)}).map(|(i,_)|i).collect();}}
                             if response.drag_started() && self.piano_tool==0{
                                 let origin=pos-response.drag_delta();
-                                let start_step=((origin.x-r.left()-64.0)/cell.x).floor().max(0.0) as usize;
+                                let start_step=((origin.x-r.left()-64.0+offset)/cell.x).floor().max(0.0) as usize;
                                 let start_key=108-((origin.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                                 if let Some(i)=self.notes[ch].iter().rposition(|n|n.key==start_key && start_step>=n.step && start_step<n.step+n.length){
-                                    let n=self.notes[ch][i];let edge=r.left()+64.0+(n.step+n.length) as f32*cell.x;
+                                    let n=self.notes[ch][i];let edge=r.left()+64.0-offset+(n.step+n.length) as f32*cell.x;
                                     if self.multi_channel==ch&&self.multi.len()>1&&self.multi.contains(&i){self.group_drag=Some((ch,self.notes[ch].clone(),self.multi.clone()));}else{self.note_drag=Some((ch,i,n,edge-origin.x<6.0));self.note_selected=Some((ch,i));}
                                 }
                             }
@@ -653,12 +662,13 @@ impl eframe::App for Studio {
                         }
                     }
                     if response.drag_stopped(){self.note_drag=None;self.group_drag=None;self.selection_origin=None;}
-                    ui.label("Velocity");
-                    let (vr,edit)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,100.0),egui::Sense::click_and_drag());
-                    ui.painter().rect_filled(vr,2.0,egui::Color32::from_gray(24));
-                    for n in &self.notes[ch]{let x=vr.left()+64.0+n.step as f32*cell.x;let y=vr.bottom()-n.velocity*vr.height();ui.painter().line_segment([egui::pos2(x,vr.bottom()),egui::pos2(x,y)],egui::Stroke::new(3.0,egui::Color32::LIGHT_GREEN));}
-                    if (edit.clicked()||edit.dragged()) && let Some(pos)=edit.interact_pointer_pos(){if pos.x>=vr.left()+64.0{let step=((pos.x-vr.left()-64.0)/cell.x) as usize;let velocity=((vr.bottom()-pos.y)/vr.height()).clamp(0.0,1.0);let mut notes=self.notes[ch].clone();for n in &mut notes{if n.step==step{n.velocity=velocity;}}if notes!=self.notes[ch]{self.commit_notes(ch,notes);}}}
                 });
+                    ui.separator();
+                    ui.label("Velocity");
+                    let (vr,edit)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),100.0),egui::Sense::click_and_drag());
+                    ui.painter().rect_filled(vr,2.0,egui::Color32::from_gray(24));
+                    for n in &self.notes[ch]{let x=vr.left()+64.0-offset+n.step as f32*cell.x;let y=vr.bottom()-n.velocity*vr.height();if x<vr.left()+64.0||x>vr.right(){continue;}ui.painter().line_segment([egui::pos2(x,vr.bottom()),egui::pos2(x,y)],egui::Stroke::new(3.0,egui::Color32::LIGHT_GREEN));}
+                    if (edit.clicked()||edit.dragged()) && let Some(pos)=edit.interact_pointer_pos(){if pos.x>=vr.left()+64.0{let step=((pos.x-vr.left()-64.0+offset)/cell.x) as usize;let velocity=((vr.bottom()-pos.y)/vr.height()).clamp(0.0,1.0);let mut notes=self.notes[ch].clone();for n in &mut notes{if n.step==step{n.velocity=velocity;}}if notes!=self.notes[ch]{self.commit_notes(ch,notes);}}}
             });
         }
         self.piano_open=open;
