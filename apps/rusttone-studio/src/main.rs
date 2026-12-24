@@ -9,7 +9,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32 }
 enum Command {
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
-    Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
+    Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
     eframe::run_native("RustTone Studio 0.2.0", eframe::NativeOptions {
@@ -28,6 +28,7 @@ fn main() -> eframe::Result {
 }
 struct Studio {
     waves: [Vec<f32>;32],
+    info: [(usize,u32);32], pitch: [f32;32], search: String,
     folder: Option<std::path::PathBuf>,
     files: Vec<std::path::PathBuf>,
     selected: usize,
@@ -53,7 +54,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -69,7 +70,7 @@ impl Studio {
     }
     fn load_sample(&mut self,ch:usize,path:std::path::PathBuf) {
         match Sample::load(&path) {
-            Ok(s)=>{ let wave=waveform(&s); if self.send(Command::Load(ch,s)) { self.waves[ch]=wave; self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
+            Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
             Err(e)=>self.status=e.to_string(),
         }
     }
@@ -117,9 +118,11 @@ impl eframe::App for Studio {
                 if ui.button("Open folder").clicked() { self.pick_folder(); }
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
                 ui.label(format!("Load into channel {}",self.selected+1));
+                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
                 let mut load = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for path in &self.files {
+                        if !path.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains(&self.search.to_lowercase()) { continue; }
                         if ui.button(path.file_name().unwrap_or_default().to_string_lossy()).clicked() { load=Some(path.clone()); }
                     }
                 });
@@ -137,8 +140,8 @@ impl eframe::App for Studio {
                             if !self.send(Command::Active(ch,true)) { continue; }
                             self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
                         }
-                        let sample=drum(ch); let wave=waveform(&sample);
-                        if self.send(Command::Load(ch,sample)) { self.names[ch]=name.into(); self.waves[ch]=wave; }
+                        let sample=drum(ch); let wave=waveform(&sample); let info=(sample.frames.len(),sample.rate);
+                        if self.send(Command::Load(ch,sample)) { self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
                     }
                 }
                 for n in [16,32,64] {
@@ -146,7 +149,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
@@ -181,15 +184,23 @@ impl eframe::App for Studio {
                         if ui.add(egui::Button::new(format!("{}",step+1)).fill(color).min_size(egui::vec2(24.0,26.0))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
                     }
                     let mut gain=self.gain[ch];
-                    if ui.add(egui::DragValue::new(&mut gain).range(0.0..=1.0).speed(0.01).prefix("Vol ")).changed() && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
+                    if knob(ui,&mut gain,0.0,1.0,"Vol") && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
                     let mut pan=self.pan[ch];
-                    if ui.add(egui::DragValue::new(&mut pan).range(-1.0..=1.0).speed(0.01).prefix("Pan ")).changed() && self.send(Command::Pan(ch,pan)) { self.pan[ch]=pan; }
+                    if knob(ui,&mut pan,-1.0,1.0,"Pan") && self.send(Command::Pan(ch,pan)) { self.pan[ch]=pan; }
                 });
             }
             });
             ui.separator();
             ui.label("Click a channel name to load a WAV file.");
             ui.heading("Sample waveform");
+            let ch=self.selected;
+            let (frames,rate)=self.info[ch];
+            ui.horizontal(|ui| {
+                if ui.add_enabled(rate>0,egui::Button::new("Preview")).clicked() { self.send(Command::Preview(ch)); }
+                if rate>0 { ui.label(format!("{:.3} s | {} Hz",frames as f64/rate as f64,rate)); }
+                let mut pitch=self.pitch[ch];
+                if ui.add(egui::DragValue::new(&mut pitch).range(-24.0..=24.0).speed(0.1).suffix(" st").prefix("Pitch ")).changed() && self.send(Command::Pitch(ch,pitch)) { self.pitch[ch]=pitch; }
+            });
             let (rect,_) = ui.allocate_exact_size(egui::vec2(ui.available_width(),100.0),egui::Sense::hover());
             let painter=ui.painter();
             painter.rect_filled(rect,4.0,egui::Color32::from_rgb(18,22,28));
@@ -227,6 +238,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
+                Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
@@ -271,4 +283,17 @@ fn drum(kind:usize)->Sample {
         [x*fade*0.85;2]
     }).collect();
     Sample{frames,rate}
+}
+
+fn knob(ui:&mut egui::Ui,value:&mut f32,min:f32,max:f32,label:&str)->bool {
+    let (rect,response)=ui.allocate_exact_size(egui::vec2(48.0,52.0),egui::Sense::drag());
+    let old=*value;
+    if response.dragged() { *value=(*value-ui.input(|i|i.pointer.delta().y)*(max-min)/150.0).clamp(min,max); }
+    let center=rect.center_top()+egui::vec2(0.0,17.0);
+    let angle=std::f32::consts::PI*(0.75+1.5*(*value-min)/(max-min));
+    let painter=ui.painter();
+    painter.circle_filled(center,14.0,egui::Color32::from_gray(65));
+    painter.line_segment([center,center+egui::vec2(angle.cos(),angle.sin())*11.0],egui::Stroke::new(2.0,egui::Color32::from_rgb(90,190,160)));
+    painter.text(rect.center_bottom(),egui::Align2::CENTER_BOTTOM,format!("{label} {:.2}",*value),egui::FontId::proportional(10.0),egui::Color32::LIGHT_GRAY);
+    *value!=old
 }
