@@ -9,6 +9,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { rate:AtomicU32, step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
 impl Default for Meter {fn default()->Self{Self{rate:AtomicU32::new(48000),step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
+    Restore(Box<Engine>),
     Synth(usize,Option<Synth>),
     Effect(usize,usize,Fx,Option<Processor>),
     Route(usize,usize), Mixer(usize,MixerStrip),
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
     if let Err(ref error)=result{eprintln!("{error}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),error.to_string());}
     result
 }
-enum Retired { Sample(Sample), Effect(Processor) }
+enum Retired { Engine(Box<Engine>), Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
 struct Workspace {folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 #[derive(serde::Serialize,serde::Deserialize)]
@@ -110,6 +111,29 @@ impl Studio {
         let result=(||->Result<(),Box<dyn std::error::Error>>{let bytes=serde_json::to_vec_pretty(&self.project_data())?;let temp=path.with_extension("flrust.tmp");std::fs::write(&temp,bytes)?;if path.exists(){std::fs::copy(&path,path.with_extension("flrust.bak"))?;}std::fs::rename(&temp,&path)?;Ok(())})();
         match result{Ok(())=>{self.status=format!("Saved {}",path.display());self.project_path=Some(path);},Err(e)=>self.status=format!("Save failed: {e}")}
     }
+    fn open_project(&mut self){
+        let Some(path)=rfd::FileDialog::new().add_filter("FL Rust project",&["flrust"]).pick_file() else{return;};
+        let result=(||->Result<ProjectFile,Box<dyn std::error::Error>>{if std::fs::metadata(&path)?.len()>32*1024*1024{return Err("Project too large".into());}Ok(serde_json::from_slice(&std::fs::read(&path)?)?)})();
+        match result{Ok(p)=>match self.restore_project(p,&path){Ok(())=>self.project_path=Some(path),Err(e)=>self.status=format!("Open failed: {e}")},Err(e)=>self.status=format!("Open failed: {e}")}
+    }
+    fn restore_project(&mut self,p:ProjectFile,path:&std::path::Path)->Result<(),String>{
+        if p.format_version!=1 || !(20.0..=300.0).contains(&p.bpm) || p.patterns.is_empty() || p.patterns.len()>16 || p.pattern_names.len()!=p.patterns.len() || p.clips.len()>128 || [p.names.len(),p.active.len(),p.gain.len(),p.pan.len(),p.routing.len(),p.synths.len(),p.sampler.len(),p.sample_paths.len()].iter().any(|&n|n!=32) || p.mixer.len()!=33 || p.effects.len()!=33 || p.effects.iter().any(|r|r.len()!=8){return Err("Invalid project dimensions or version".into());}
+        let mut bank=Vec::new();
+        for src in &p.patterns{
+            if ![16,32,64].contains(&src.steps)||src.triggers.len()!=32||src.notes.len()!=32||src.triggers.iter().any(|r|r.len()!=64)||src.notes.iter().any(|r|r.len()>128||r.iter().any(|n|n.key>127||n.step>=src.steps||n.length==0||n.length>src.steps||!(0.0..=1.0).contains(&n.velocity))){return Err("Invalid pattern".into());}
+            let mut pat=Pattern::default();pat.steps=src.steps;for ch in 0..32{pat.triggers[ch].copy_from_slice(&src.triggers[ch]);for (i,n) in src.notes[ch].iter().enumerate(){pat.notes[ch][i]=Some(*n);}}bank.push(pat);
+        }
+        if p.clips.iter().any(|c|c.pattern>=bank.len()||c.track>=128||c.start>=256){return Err("Invalid playlist clip".into());}
+        let mut engine=Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed),p.bpm));
+        let mut waves=std::array::from_fn(|_|Vec::new());let mut info=[(0,0);32];let mut missing=0;
+        for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);},Err(_)=>missing+=1}}}}
+        for bus in 0..33{if !engine.set_mixer(bus,p.mixer[bus]){return Err("Invalid mixer".into());}for slot in 0..8{if !engine.set_fx(bus,slot,p.effects[bus][slot]){return Err("Invalid effect".into());}}}
+        for (i,pat) in bank.iter().enumerate(){if !engine.store_pattern(i,*pat){return Err("Invalid pattern bank".into());}}
+        let mut clips=[None;128];for (i,c) in p.clips.iter().enumerate(){clips[i]=Some(*c);}if !engine.set_arrangement(clips)||!engine.select_pattern(0){return Err("Invalid arrangement".into());}
+        if !self.send(Command::Restore(engine)){return Err("Audio command queue unavailable".into());}
+        self.bpm=p.bpm;self.bank=bank;self.pattern_names=p.pattern_names;self.pattern_id=0;self.steps=self.bank[0].steps;self.pattern=self.bank[0].triggers;self.notes=std::array::from_fn(|ch|self.bank[0].notes[ch].iter().flatten().copied().collect());self.clips=p.clips;
+        self.names=p.names.try_into().unwrap();self.active.copy_from_slice(&p.active);self.gain.copy_from_slice(&p.gain);self.pan.copy_from_slice(&p.pan);self.routing.copy_from_slice(&p.routing);self.mixer.copy_from_slice(&p.mixer);for bus in 0..33{self.effects[bus].copy_from_slice(&p.effects[bus]);}self.synths.copy_from_slice(&p.synths);self.settings.copy_from_slice(&p.sampler);self.sample_paths=p.sample_paths.try_into().unwrap();self.waves=waves;self.info=info;self.pitch=[0.0;32];self.muted=[false;32];self.solo=[false;32];self.song=false;self.looping=true;self.selected=self.active.iter().position(|v|*v).unwrap_or(0);self.undo.clear();self.redo.clear();self.note_selected=None;self.note_drag=None;self.clip_drag=None;self.status=format!("Project loaded; missing samples: {missing}");Ok(())
+    }
     fn snapshot(&self)->Pattern{
         let mut p=Pattern::default();p.steps=self.steps;p.triggers=self.pattern;
         for ch in 0..32 {for (i,n) in self.notes[ch].iter().take(128).enumerate(){p.notes[ch][i]=Some(*n);}}
@@ -149,6 +173,7 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if !ctx.wants_keyboard_input(){
+            if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::O)){self.open_project();}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::S)){self.save_project(ctx.input(|i|i.modifiers.shift));}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Z)){self.history(ctx.input(|i|i.modifiers.shift));}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Y)){self.history(true);}
@@ -164,6 +189,7 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
                     if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
                     if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
@@ -613,7 +639,7 @@ fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>) -
     stream.play()?; Ok(stream)
 }
 fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,config:&cpal::StreamConfig,mut rx:Consumer<Command>,mut retired:Producer<Retired>,meter:Arc<Meter>)->Result<cpal::Stream,cpal::BuildStreamError>{
-    let mut engine=Engine::new(config.sample_rate.0,120.0);
+    let mut engine=Box::new(Engine::new(config.sample_rate.0,120.0));
     engine.stop();
     let channels=config.channels as usize;
     device.build_output_stream(config,move |data:&mut [T],_|{
@@ -621,6 +647,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
+                Command::Restore(next)=>{let old=std::mem::replace(&mut engine,next);let _=retired.push(Retired::Engine(old));},
                 Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f,p)=>{if let Some(old)=engine.swap_fx(b,s,f,p){let _=retired.push(Retired::Effect(old));}}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(Retired::Sample(old));}},
                 Command::Steps(n)=>{engine.set_steps(n);},
