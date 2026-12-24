@@ -12,12 +12,26 @@ enum Command {
     Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
-    eframe::run_native("RustTone Studio 0.1.0", eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 420.0]),
+    eframe::run_native("RustTone Studio 0.2.0", eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
-    }, Box::new(|_| Ok(Box::new(Studio::new()))))
+    }, Box::new(|cc| {
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.visuals = egui::Visuals::dark();
+        style.visuals.panel_fill = egui::Color32::from_rgb(25,29,36);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(54,125,108);
+        style.spacing.item_spacing = egui::vec2(8.0,8.0);
+        style.spacing.button_padding = egui::vec2(10.0,6.0);
+        cc.egui_ctx.set_style(style);
+        Ok(Box::new(Studio::new()))
+    }))
 }
 struct Studio {
+    folder: Option<std::path::PathBuf>,
+    files: Vec<std::path::PathBuf>,
+    selected: usize,
+    browser: bool,
+    zoom: f32,
     meter: Arc<Meter>,
     tx: Producer<Command>,
     retired: Consumer<Sample>,
@@ -37,8 +51,25 @@ impl Studio {
         };
         let mut pattern = [[false;16];4];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { meter, tx, retired, _stream: stream, pattern, gain: [0.15;4], pan: [0.0;4],
+        Self { folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, gain: [0.15;4], pan: [0.0;4],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
+    }
+    fn pick_folder(&mut self) {
+        if let Some(path)=rfd::FileDialog::new().pick_folder() {
+            match std::fs::read_dir(&path) {
+                Ok(entries) => {
+                    self.files=entries.filter_map(Result::ok).map(|e|e.path()).filter(|p|p.is_file() && p.extension().is_some_and(|e|e.eq_ignore_ascii_case("wav"))).collect();
+                    self.files.sort(); self.folder=Some(path);
+                }
+                Err(e)=>self.status=e.to_string(),
+            }
+        }
+    }
+    fn load_sample(&mut self,ch:usize,path:std::path::PathBuf) {
+        match Sample::load(&path) {
+            Ok(s)=>{ if self.send(Command::Load(ch,s)) { self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
+            Err(e)=>self.status=e.to_string(),
+        }
     }
     fn send(&mut self, cmd: Command) -> bool {
         if self._stream.is_none() { return false; }
@@ -49,8 +80,26 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("RustTone Studio");
+        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
+                    if ui.button("Exit").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                });
+                ui.menu_button("Edit", |ui| {
+                    if ui.button("Clear selected pattern").clicked() {
+                        for i in 0..16 { if self.send(Command::Step(self.selected,i,false)) { self.pattern[self.selected][i]=false; } }
+                    }
+                });
+                ui.menu_button("View", |ui| { ui.checkbox(&mut self.browser,"Sample browser"); });
+                ui.menu_button("Options", |ui| {
+                    if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
+                });
+                ui.menu_button("Help", |ui| { ui.label("RustTone Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+            });
+        });
+        egui::TopBottomPanel::top("transport").show(ctx, |ui| {
+            ui.heading("RUSTTONE / STUDIO");
             ui.horizontal(|ui| {
                 if ui.button("Play").clicked() { self.send(Command::Play); }
                 if ui.button("Stop").clicked() { self.send(Command::Stop); }
@@ -59,8 +108,27 @@ impl eframe::App for Studio {
                 let mut bpm = self.bpm;
                 if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)) { self.bpm=bpm; }
             });
-            ui.separator();
+        });
+        if self.browser {
+            egui::SidePanel::left("browser").default_width(240.0).resizable(true).show(ctx, |ui| {
+                ui.heading("Sample Browser");
+                if ui.button("Open folder").clicked() { self.pick_folder(); }
+                if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
+                ui.label(format!("Load into channel {}",self.selected+1));
+                let mut load = None;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for path in &self.files {
+                        if ui.button(path.file_name().unwrap_or_default().to_string_lossy()).clicked() { load=Some(path.clone()); }
+                    }
+                });
+                if let Some(path)=load { self.load_sample(self.selected,path); }
+            });
+        }
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
+        egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Channel Rack");
+            ui.label("PATTERN 01  /  16 STEPS");
+            egui::ScrollArea::horizontal().show(ui, |ui| {
             let current = self.meter.step.load(Ordering::Relaxed);
             ui.horizontal(|ui| {
                 for (label, value) in [("L", &self.meter.left), ("R", &self.meter.right)] {
@@ -70,7 +138,8 @@ impl eframe::App for Studio {
             });
             for ch in 0..4 {
                 ui.horizontal(|ui| {
-                    if ui.button(&self.names[ch]).clicked() {
+                    if ui.selectable_label(self.selected == ch, format!("{}",ch+1)).clicked() { self.selected=ch; }
+                    if ui.button(&self.names[ch]).clicked() { self.selected=ch;
                         if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
                             match Sample::load(&path) {
                                 Ok(s) => { if self.send(Command::Load(ch,s)) { self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
@@ -89,7 +158,8 @@ impl eframe::App for Studio {
                     if ui.add(egui::DragValue::new(&mut pan).range(-1.0..=1.0).speed(0.01).prefix("Pan ")).changed() && self.send(Command::Pan(ch,pan)) { self.pan[ch]=pan; }
                 });
             }
-            ui.separator(); ui.label(&self.status);
+            });
+            ui.separator();
             ui.label("Click a channel name to load a WAV file.");
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
