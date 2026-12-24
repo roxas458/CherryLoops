@@ -1,8 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
-use rusttone_audio::effects::{Fx,Kind};
-use rusttone_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
+use cherry_audio::effects::{Fx,Kind};
+use cherry_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
@@ -16,7 +16,7 @@ enum Command {
     Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
-    eframe::run_native("RustTone Studio 0.2.0", eframe::NativeOptions {
+    eframe::run_native("CL Studio 0.2.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
@@ -134,11 +134,11 @@ impl eframe::App for Studio {
                 ui.menu_button("Options", |ui| {
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
-                ui.menu_button("Help", |ui| { ui.label("RustTone Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button("Help", |ui| { ui.label("CL Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
-            ui.heading("RUSTTONE / STUDIO");
+            ui.heading("CHERRY LOOPS / CL STUDIO");
             ui.horizontal(|ui| {
                 if ui.button("Play").clicked() && self.save_pattern() { self.send(Command::Play); }
                 for song in [false,true] {
