@@ -1,16 +1,16 @@
 [package]
-name = "cl-studio"
+name = "fl-rust-studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 cpal.workspace = true
-cherry-audio = { path = "../../crates/rusttone-audio" }
+fl-rust-audio = { path = "../../crates/rusttone-audio" }
 eframe = "0.31"
 rfd = "0.15"
 rtrb = "0.3"
 
 [[bin]]
-name = "CLStudio"
+name = "FLRust"
 path = "src/main.rs"
