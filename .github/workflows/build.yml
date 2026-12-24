@@ -1,4 +1,4 @@
-name: CL Studio native build
+name: FL Rust Studio native build
 on:
   workflow_dispatch:
 concurrency:
@@ -21,7 +21,7 @@ jobs:
       - run: cargo build --workspace --release
       - uses: actions/upload-artifact@v4
         with:
-          name: cl-studio-${{ matrix.os }}
+          name: fl-rust-studio-${{ matrix.os }}
           path: |
-            target/release/CLStudio
-            target/release/CLStudio.exe
+            target/release/FLRust
+            target/release/FLRust.exe
