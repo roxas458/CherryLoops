@@ -1,4 +1,6 @@
 mod ui;
+mod localization;
+use localization::{tr, status_text};
 use ui::toolbar_icon;
 mod tempo_map;
 mod midi;
@@ -31,7 +33,7 @@ fn main() -> eframe::Result {
         ui::apply_theme(&cc.egui_ctx);
         let preferences=cc.storage.and_then(|storage|eframe::get_value::<Workspace>(storage,"workspace_v1")).map(|p|p.audio_preferences).unwrap_or_default();
         let mut studio=Studio::new(preferences);
-        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.language_chosen=p.language_chosen;studio.reduced_motion=p.reduced_motion;studio.russian=p.russian;studio.theme=p.theme.min(2);apply_workspace_theme(&cc.egui_ctx,studio.theme);studio.midi_filter=p.midi_filter.min(16);studio.midi_fixed_route=p.midi_fixed_route;studio.midi_route=p.midi_route.map(|i|i.min(31));studio.mixer_docked=p.mixer_docked;studio.piano_docked=p.piano_docked;studio.workspace_tab=p.workspace_tab.min(2);studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.shortcuts=p.shortcuts.map(|v|v.min(11));studio.language_chosen=p.language_chosen;studio.reduced_motion=p.reduced_motion;studio.russian=p.russian;studio.theme=p.theme.min(2);apply_workspace_theme(&cc.egui_ctx,studio.theme);studio.midi_filter=p.midi_filter.min(16);studio.midi_fixed_route=p.midi_fixed_route;studio.midi_route=p.midi_route.map(|i|i.min(31));studio.mixer_docked=p.mixer_docked;studio.piano_docked=p.piano_docked;studio.workspace_tab=p.workspace_tab.min(2);studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
         studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
         let recovery=recovery_path();if recovery.is_file()&&rfd::MessageDialog::new().set_title("Project recovery").set_description("Open the last untitled recovery snapshot?").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{studio.recover(&recovery);}
         Ok(Box::new(studio))
@@ -41,12 +43,12 @@ fn main() -> eframe::Result {
 }
 enum Retired { Engine(Box<Engine>), Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
-struct Workspace {#[serde(default)] audio_preferences:AudioPreferences,#[serde(default)] language_chosen:bool,#[serde(default)] reduced_motion:bool,#[serde(default)] russian:bool,#[serde(default)] theme:usize,#[serde(default)] midi_filter:usize,#[serde(default)] midi_fixed_route:bool,#[serde(default="default_midi_route")] midi_route:[usize;16],#[serde(default)] mixer_docked:bool,#[serde(default)] piano_docked:bool,#[serde(default)] workspace_tab:usize,#[serde(default)] rack_docked:bool,#[serde(default)] rack_compact:bool,#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
+struct Workspace {#[serde(default="default_shortcuts")] shortcuts:[usize;4],#[serde(default)] audio_preferences:AudioPreferences,#[serde(default)] language_chosen:bool,#[serde(default)] reduced_motion:bool,#[serde(default)] russian:bool,#[serde(default)] theme:usize,#[serde(default)] midi_filter:usize,#[serde(default)] midi_fixed_route:bool,#[serde(default="default_midi_route")] midi_route:[usize;16],#[serde(default)] mixer_docked:bool,#[serde(default)] piano_docked:bool,#[serde(default)] workspace_tab:usize,#[serde(default)] rack_docked:bool,#[serde(default)] rack_compact:bool,#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] tempo_map:Vec<tempo_map::TempoPoint>,#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
-struct Studio {audio_preferences:AudioPreferences,language_chosen:bool,reduced_motion:bool,russian:bool,settings_open:bool,settings_tab:usize,mixer_selected:usize,
+struct Studio {shortcuts:[usize;4],audio_preferences:AudioPreferences,language_chosen:bool,reduced_motion:bool,russian:bool,settings_open:bool,settings_tab:usize,mixer_selected:usize,
     theme:usize,
     tempo_map:Vec<tempo_map::TempoPoint>,
     ghost_notes:bool,scale_mode:usize,scale_root:usize,quant_grid:usize,
@@ -96,7 +98,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { audio_preferences,language_chosen:false,reduced_motion:false,russian:false,settings_open:false,settings_tab:2,mixer_selected:32,theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();10];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { shortcuts:default_shortcuts(),audio_preferences,language_chosen:false,reduced_motion:false,russian:false,settings_open:false,settings_tab:2,mixer_selected:32,theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();10];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -253,7 +255,7 @@ impl Studio {
             2=>{ui.heading(tr(ru,"Display","Экран"));if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text(tr(ru,"UI scale","Масштаб интерфейса"))).changed(){ctx.set_zoom_factor(self.zoom);}ui.checkbox(&mut self.low_performance,tr(ru,"Low performance mode","Режим слабого ПК"));ui.checkbox(&mut self.reduced_motion,tr(ru,"Reduced animation refresh","Сниженная частота анимаций"));ui.separator();ui.heading(tr(ru,"Language","Язык"));ui.radio_value(&mut self.russian,false,"English");ui.radio_value(&mut self.russian,true,"Русский");},
             3=>{if ui.button(tr(ru,"Choose sample folder","Выбрать папку сэмплов")).clicked(){self.pick_folder();self.browser_cache.clear();}},
             4=>{let old=self.theme;for (i,name) in ["Graphite","Midnight","Slate"].iter().enumerate(){ui.radio_value(&mut self.theme,i,*name);}if old!=self.theme{apply_workspace_theme(ctx,self.theme);}},
-            5=>{for (key,en,rs) in [("F5","Playlist","Плейлист"),("F6","Channel Rack","Стойка каналов"),("F7","Piano Roll","Редактор нот"),("F9","Mixer","Микшер"),("Ctrl+S","Save","Сохранить"),("Ctrl+Z","Undo","Отменить")]{ui.horizontal(|ui|{ui.monospace(key);ui.label(tr(ru,en,rs));});}},
+            5=>{for (i,(en,rs)) in [("Playlist","Плейлист"),("Channel Rack","Стойка каналов"),("Piano Roll","Редактор нот"),("Mixer","Микшер")].into_iter().enumerate(){ui.horizontal(|ui|{ui.label(tr(ru,en,rs));let mut key=self.shortcuts[i];egui::ComboBox::from_id_salt(("shortcut",i)).selected_text(format!("F{}",key+1)).show_ui(ui,|ui|{for k in 0..12{ui.selectable_value(&mut key,k,format!("F{}",k+1));}});if key!=self.shortcuts[i]{if let Some(other)=self.shortcuts.iter().position(|&k|k==key){self.shortcuts.swap(i,other);}else{self.shortcuts[i]=key;}}});}if ui.button(tr(ru,"Reset shortcuts","Сбросить клавиши")).clicked(){self.shortcuts=default_shortcuts();}},
             _=>{ui.heading("FL Rust Studio 0.5.0");ui.label(tr(ru,"Development preview","Версия в разработке"));}
             }});
         });self.settings_open=open;
@@ -559,7 +561,7 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
-    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{audio_preferences:self.audio_preferences.clone(),language_chosen:self.language_chosen,reduced_motion:self.reduced_motion,russian:self.russian,theme:self.theme,midi_filter:self.midi_filter,midi_fixed_route:self.midi_fixed_route,midi_route:self.midi_route,mixer_docked:self.mixer_docked,piano_docked:self.piano_docked,workspace_tab:self.workspace_tab,rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
+    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{shortcuts:self.shortcuts,audio_preferences:self.audio_preferences.clone(),language_chosen:self.language_chosen,reduced_motion:self.reduced_motion,russian:self.russian,theme:self.theme,midi_filter:self.midi_filter,midi_fixed_route:self.midi_fixed_route,midi_route:self.midi_route,mixer_docked:self.mixer_docked,piano_docked:self.piano_docked,workspace_tab:self.workspace_tab,rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_midi();if self.midi_connection.is_some(){ctx.request_repaint_after(std::time::Duration::from_millis(8));}
         while let Ok(sample) = self.retired.pop() { drop(sample); }
@@ -575,10 +577,10 @@ impl eframe::App for Studio {
             if self.piano_open && ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::C)){self.clipboard=if self.multi_channel==self.selected&&!self.multi.is_empty(){self.multi.iter().filter_map(|&i|self.notes[self.selected].get(i).copied()).collect()}else{self.note_selected.and_then(|(c,i)|self.notes[c].get(i).copied()).into_iter().collect()};}
             if self.piano_open && ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::V)){let ch=self.selected;let mut notes=self.notes[ch].clone();for n in &self.clipboard{if notes.len()<128&&n.step+n.length<=self.steps{notes.push(*n);}}self.commit_notes(ch,notes);}
 
-            if ctx.input(|i|i.key_pressed(egui::Key::F5)){self.playlist=true;}
-            if ctx.input(|i|i.key_pressed(egui::Key::F6)){self.rack_open=!self.rack_open;}
-            if ctx.input(|i|i.key_pressed(egui::Key::F7)){self.piano_open=!self.piano_open;}
-            if ctx.input(|i|i.key_pressed(egui::Key::F9)){self.mixer_open=!self.mixer_open;}
+            if ctx.input(|i|i.key_pressed(shortcut_key(self.shortcuts[0]))){self.playlist=true;}
+            if ctx.input(|i|i.key_pressed(shortcut_key(self.shortcuts[1]))){self.rack_open=!self.rack_open;}
+            if ctx.input(|i|i.key_pressed(shortcut_key(self.shortcuts[2]))){self.piano_open=!self.piano_open;}
+            if ctx.input(|i|i.key_pressed(shortcut_key(self.shortcuts[3]))){self.mixer_open=!self.mixer_open;}
             if ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.send(Command::Stop);}
         }
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
@@ -663,7 +665,7 @@ impl eframe::App for Studio {
                 if let Some(path)=load { self.load_sample(self.selected,path); }}
             });
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {ui.horizontal_wrapped(|ui|{ui.label(&self.status);ui.separator();ui.label(format!("CPU {:.1}% (one core = 100%)",self.cpu_percent));ui.label(format!("RAM {:.1} MiB",self.ram_bytes as f64/1048576.0));let load=f32::from_bits(self.meter.dsp_load.load(Ordering::Relaxed));ui.label(format!("DSP {:.1}%",load));});});
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {ui.horizontal_wrapped(|ui|{ui.label(status_text(self.russian,&self.status));ui.separator();ui.label(format!("CPU {:.1}% (one core = 100%)",self.cpu_percent));ui.label(format!("RAM {:.1} MiB",self.ram_bytes as f64/1048576.0));let load=f32::from_bits(self.meter.dsp_load.load(Ordering::Relaxed));ui.label(format!("DSP {:.1}%",load));});});
         let mut rack_open=self.rack_open;
         if rack_open&&!self.rack_docked{egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).resizable(true).min_width(360.0).default_size([900.0,540.0]).show(ctx,|ui|self.rack_ui(ui));}
         self.rack_open=rack_open;
@@ -952,7 +954,7 @@ fn apply_workspace_theme(ctx:&egui::Context,theme:usize){
  ui::apply_theme(ctx);if theme==0{return;}let mut style=(*ctx.style()).clone();let (panel,window,accent)=if theme==1{([20,24,34],[29,35,49],[89,125,190])}else{([39,43,48],[51,57,63],[100,150,130])};let color=|c:[u8;3]|egui::Color32::from_rgb(c[0],c[1],c[2]);style.visuals.panel_fill=color(panel);style.visuals.window_fill=color(window);style.visuals.selection.bg_fill=color(accent);style.visuals.widgets.active.bg_fill=color(accent);ctx.set_style(style);
 }
 
-fn tr<'a>(ru:bool,en:&'a str,rs:&'a str)->&'a str{if ru{rs}else{en}}
+
 
 #[derive(Clone,Default,serde::Serialize,serde::Deserialize)]
 struct AudioPreferences {device:String,rate:u32,buffer:u32}
@@ -963,3 +965,6 @@ fn open_audio(p:&AudioPreferences,meter:Arc<Meter>)->Result<(Producer<Command>,C
 fn routing_cable(ui:&mut egui::Ui){
  let (r,_)=ui.allocate_exact_size(egui::vec2(34.0,20.0),egui::Sense::hover());let p=ui.painter();let c=egui::Color32::from_rgb(143,190,75);let y=r.center().y;p.line_segment([egui::pos2(r.left(),y),egui::pos2(r.right()-5.0,y)],egui::Stroke::new(2.0,c));p.add(egui::Shape::convex_polygon(vec![egui::pos2(r.right(),y),egui::pos2(r.right()-7.0,y-4.0),egui::pos2(r.right()-7.0,y+4.0)],c,egui::Stroke::NONE));
 }
+
+fn default_shortcuts()->[usize;4]{[4,5,6,8]}
+fn shortcut_key(i:usize)->egui::Key{[egui::Key::F1,egui::Key::F2,egui::Key::F3,egui::Key::F4,egui::Key::F5,egui::Key::F6,egui::Key::F7,egui::Key::F8,egui::Key::F9,egui::Key::F10,egui::Key::F11,egui::Key::F12][i.min(11)]}
