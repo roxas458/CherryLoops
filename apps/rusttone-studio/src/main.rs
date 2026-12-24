@@ -27,6 +27,7 @@ fn main() -> eframe::Result {
     }))
 }
 struct Studio {
+    waves: [Vec<f32>;32],
     folder: Option<std::path::PathBuf>,
     files: Vec<std::path::PathBuf>,
     selected: usize,
@@ -52,7 +53,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -68,7 +69,7 @@ impl Studio {
     }
     fn load_sample(&mut self,ch:usize,path:std::path::PathBuf) {
         match Sample::load(&path) {
-            Ok(s)=>{ if self.send(Command::Load(ch,s)) { self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
+            Ok(s)=>{ let wave=waveform(&s); if self.send(Command::Load(ch,s)) { self.waves[ch]=wave; self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
             Err(e)=>self.status=e.to_string(),
         }
     }
@@ -130,12 +131,22 @@ impl eframe::App for Studio {
             ui.heading("Channel Rack");
             ui.horizontal(|ui| {
                 ui.label("PATTERN 01");
+                if ui.button("Load drum kit").clicked() {
+                    for (ch,name) in ["Kick","Snare","Hi-Hat","Clap"].into_iter().enumerate() {
+                        if !self.active[ch] {
+                            if !self.send(Command::Active(ch,true)) { continue; }
+                            self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
+                        }
+                        let sample=drum(ch); let wave=waveform(&sample);
+                        if self.send(Command::Load(ch,sample)) { self.names[ch]=name.into(); self.waves[ch]=wave; }
+                    }
+                }
                 for n in [16,32,64] {
                     if ui.selectable_label(self.steps==n,format!("{n} steps")).clicked() && self.send(Command::Steps(n)) { self.steps=n; }
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
@@ -158,10 +169,7 @@ impl eframe::App for Studio {
                     if ui.selectable_label(self.selected == ch, format!("{}",ch+1)).clicked() { self.selected=ch; }
                     if ui.button(&self.names[ch]).clicked() { self.selected=ch;
                         if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
-                            match Sample::load(&path) {
-                                Ok(s) => { if self.send(Command::Load(ch,s)) { self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
-                                Err(e) => self.status=e.to_string(),
-                            }
+                            self.load_sample(ch,path);
                         }
                     }
                     let m=!self.muted[ch]; let solo=!self.solo[ch];
@@ -181,6 +189,16 @@ impl eframe::App for Studio {
             });
             ui.separator();
             ui.label("Click a channel name to load a WAV file.");
+            ui.heading("Sample waveform");
+            let (rect,_) = ui.allocate_exact_size(egui::vec2(ui.available_width(),100.0),egui::Sense::hover());
+            let painter=ui.painter();
+            painter.rect_filled(rect,4.0,egui::Color32::from_rgb(18,22,28));
+            let wave=&self.waves[self.selected];
+            for (i,v) in wave.iter().enumerate() {
+                let x=rect.left()+rect.width()*(i as f32+0.5)/wave.len() as f32;
+                let h=v*rect.height()*0.45;
+                painter.line_segment([egui::pos2(x,rect.center().y-h),egui::pos2(x,rect.center().y+h)],egui::Stroke::new(1.5,egui::Color32::from_rgb(90,190,160)));
+            }
         });
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
@@ -225,4 +243,32 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
         meter.right.store(peak[1].to_bits(), Ordering::Relaxed);
         meter.step.store(engine.current_step().map_or(0, |s| s as u32 + 1), Ordering::Relaxed);
     },|err|eprintln!("Audio error: {err}"),None)
+}
+
+fn waveform(s:&Sample)->Vec<f32>{
+    let chunk=(s.frames.len()/256).max(1);
+    s.frames.chunks(chunk).map(|c|c.iter().fold(0.0_f32,|p,f|p.max(f[0].abs()).max(f[1].abs()))).collect()
+}
+fn drum(kind:usize)->Sample {
+    let rate=48000;
+    let length=[0.35,0.22,0.09,0.25][kind];
+    let mut seed=123456789_u32;
+    let mut phase=0.0_f32;
+    let mut previous=0.0_f32;
+    let frames=(0..(length*rate as f32) as usize).map(|i|{
+        let t=i as f32/rate as f32;
+        seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise=(seed as f64/u32::MAX as f64*2.0-1.0) as f32;
+        let high=(noise-previous)*0.5; previous=noise;
+        phase+=std::f32::consts::TAU*(45.0+110.0*(-t*35.0).exp())/rate as f32;
+        let x=match kind {
+            0=>phase.sin()*(-t*15.0).exp(),
+            1=>(noise*0.75+(t*180.0*std::f32::consts::TAU).sin()*0.25)*(-t*23.0).exp(),
+            2=>high*(-t*65.0).exp(),
+            _=>high*(0.6*(-t*20.0).exp()+0.4*(-((t-0.018).abs())*160.0).exp()),
+        };
+        let fade=(t*1000.0).min(1.0)*((length-t)*200.0).clamp(0.0,1.0);
+        [x*fade*0.85;2]
+    }).collect();
+    Sample{frames,rate}
 }
