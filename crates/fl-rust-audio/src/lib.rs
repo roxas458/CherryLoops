@@ -35,6 +35,7 @@ pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
 pub struct MixerStrip {pub gain:f32,pub pan:f32,pub mute:bool,pub solo:bool,pub eq:[f32;3],pub eq_enabled:bool}
 impl Default for MixerStrip {fn default()->Self{Self{gain:1.0,pan:0.0,mute:false,solo:false,eq:[0.0;3],eq_enabled:false}}}
 pub struct Engine {
+    tempo_map:Vec<(usize,f64)>,base_bpm:f64,
     synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;8];33], processors:Vec<effects::Processor>,
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
@@ -76,7 +77,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -95,9 +96,10 @@ impl Engine {
     }
     pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
     pub fn set_solo(&mut self,ch:usize,value:bool) { if ch<32 { self.solo[ch]=value; } }
+    pub fn set_tempo_map(&mut self, points:Vec<(usize,f64)>)->bool{if points.len()>4096||points.iter().any(|&(s,b)|s>=4096||!(20.0..=300.0).contains(&b))||points.windows(2).any(|w|w[0].0>=w[1].0){return false;}self.tempo_map=points;true}
     pub fn set_bpm(&mut self, bpm: f64) -> bool {
         if !(20.0..=300.0).contains(&bpm) { return false; }
-        self.bpm = bpm; true
+        self.bpm = bpm; self.base_bpm=bpm; true
     }
     pub fn set_step(&mut self, channel: usize, step: usize, active: bool) -> bool {
         if channel >= 32 || !self.active[channel] || step >= self.steps { return false; }
@@ -182,7 +184,7 @@ impl Engine {
     }
     pub fn play(&mut self) { self.playing = true; }
     pub fn stop(&mut self) {
-        self.last_song_step=None; self.poly=[None;64]; self.playing = false; self.beat = 0.0; self.last_step = None;
+        self.bpm=self.base_bpm;self.last_song_step=None; self.poly=[None;64]; self.playing = false; self.beat = 0.0; self.last_step = None;
         for voice in &mut self.voices { voice.envelope = 0.0; voice.phase = 0.0; voice.position = None; }
     }
     pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
@@ -211,6 +213,7 @@ impl Engine {
                 self.beat-=end as f64/4.0;absolute=(self.beat*4.0).floor() as usize;self.last_song_step=None;
             }
             if self.last_song_step!=Some(absolute){
+                self.bpm=self.tempo_map.iter().rev().find(|p|p.0<=absolute).map_or(self.base_bpm,|p|p.1);
                 for clip in self.arrangement.into_iter().flatten(){
                     if absolute<clip.start {continue;}
                     let local=absolute-clip.start;
