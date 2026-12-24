@@ -176,6 +176,7 @@ impl Studio {
         }
     }
     fn commit_clips(&mut self,clips:Vec<Clip>){
+        if clips.len()>128 || clips.iter().any(|c|c.pattern>=self.bank.len()||c.track>=128||c.start>=4096){self.status="Invalid playlist clip".into();return;}
         let mut packed=[None;128];for (i,c) in clips.iter().take(128).enumerate(){packed[i]=Some(*c);}
         if self.send(Command::Arrangement(packed)){self.clips=clips;}
     }
@@ -316,12 +317,7 @@ impl Studio {
                     let (r,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),88.0*cell.y),egui::Sense::click_and_drag());
                     let grid_clip=egui::Rect::from_min_max(egui::pos2(r.left()+64.0,r.top()),r.max).intersect(ui.clip_rect());
                     let grid_p=ui.painter().with_clip_rect(grid_clip);
-                    let viewport=ui.clip_rect();
-                    let header_x=r.left().max(viewport.left());
-                    let ruler_y=(r.top()-18.0).max(viewport.top());
-                    let body_clip=egui::Rect::from_min_max(egui::pos2(header_x+80.0,ruler_y+18.0),viewport.max);
-                    let painter=ui.painter().with_clip_rect(body_clip);
-                    let p=&painter;
+                    let p=ui.painter();
                     for row in 0..88 {
                         let key=108-row as u8;
                         let y=r.top()+row as f32*cell.y;
@@ -729,10 +725,14 @@ impl eframe::App for Studio {
                 ui.horizontal_wrapped(|ui| {ui.label("Draw / Move").on_hover_text("Click to place; right-click to remove; drag to move.");egui::ComboBox::from_id_salt("playlist_snap").selected_text(format!("Snap: {}",self.playlist_snap)).show_ui(ui,|ui|{for (n,label) in [(1,"Step"),(4,"Beat"),(16,"Bar")]{ui.selectable_value(&mut self.playlist_snap,n,label);}});ui.add(egui::Slider::new(&mut self.timeline_zoom,2.0..=32.0).text("Zoom"));if ui.button("Reset zoom").clicked(){self.timeline_zoom=12.0;}});
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=40.0;
-                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,18.0),egui::Sense::hover());for bar in 0..256{if ruler.left()+80.0+bar as f32*16.0*w<ui.clip_rect().left()-16.0*w||ruler.left()+80.0+bar as f32*16.0*w>ui.clip_rect().right(){continue;}ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
-                    for t in &self.tempo_map{let x=ruler.left()+80.0+t.step as f32*w;if x>=ui.clip_rect().left()&&x<=ui.clip_rect().right(){ui.painter().text(egui::pos2(x,ruler.top()),egui::Align2::LEFT_TOP,format!("{:.1} BPM",t.bpm),egui::FontId::monospace(10.0),egui::Color32::GOLD);}}
+                    ui.allocate_space(egui::vec2(80.0+4096.0*w,18.0));
                     let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,128.0*h),egui::Sense::click_and_drag());
-                    let p=ui.painter();
+                    let viewport=ui.clip_rect();
+                    let header_x=r.left().max(viewport.left());
+                    let ruler_y=(r.top()-18.0).max(viewport.top());
+                    let body_clip=egui::Rect::from_min_max(egui::pos2(header_x+80.0,ruler_y+18.0),viewport.max);
+                    let painter=ui.painter().with_clip_rect(body_clip);
+                    let p=&painter;
                     for t in 0..128 {
                         let y=r.top()+t as f32*h;
                         if y+h<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
@@ -889,7 +889,7 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  rows.sort_by(|a,b|(!a.3,&a.2).cmp(&(!b.3,&b.2)));cache.insert(root.to_owned(),std::sync::Arc::new(rows));
  }
  let rows=cache[root].clone();
- for (path,name,lower,dir) in rows.iter(){
+ for (path,name,lower,dir) in rows.iter().filter(|row|row.3||row.2.contains(search)){
  if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
  else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview WAV").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
  }
