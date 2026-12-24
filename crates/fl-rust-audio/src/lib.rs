@@ -38,6 +38,7 @@ pub struct Engine {
     tempo_map:Vec<(usize,f64)>,base_bpm:f64,
     synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;10];33], processors:Vec<effects::Processor>,
+    sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
     patterns: Box<[Pattern]>,
@@ -77,7 +78,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -133,6 +134,14 @@ impl Engine {
     }
     pub fn set_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx)->bool{if bus>=33||slot>=10||!(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return false;}if self.fx[bus][slot].kind!=fx.kind{self.processors[bus*10+slot]=effects::Processor::with_buffer(self.sample_rate as u32,matches!(fx.kind,effects::Kind::Delay|effects::Kind::Reverb));}self.fx[bus][slot]=fx;true}
     pub fn swap_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx,processor:Option<effects::Processor>)->Option<effects::Processor>{if bus>=33||slot>=10{return processor;}if !(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return processor;}let old=if self.fx[bus][slot].kind!=fx.kind{let Some(p)=processor else{return None;};Some(std::mem::replace(&mut self.processors[bus*10+slot],p))}else{processor};self.fx[bus][slot]=fx;old}
+    pub fn set_send(&mut self,from:usize,to:usize,gain:f32)->bool {
+        if from>=32||to>=32||from==to||!(0.0..=1.0).contains(&gain){return false;}
+        let mut masks=self.send_masks; if gain==0.0{masks[from]&=!(1u32<<to);}else{masks[from]|=1u32<<to;}
+        let mut indegree=[0u8;32];for mask in masks{let mut bits=mask;while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]+=1;}}
+        let mut order=[0usize;32];let mut used=0u32;for slot in &mut order{let Some(i)=(0..32).find(|&i|indegree[i]==0&&used&(1u32<<i)==0)else{return false;};*slot=i;used|=1u32<<i;let mut bits=masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;indegree[j]-=1;}}
+        self.sends[from][to]=gain;self.send_masks=masks;self.send_order=order;true
+    }
+    pub fn send_gain(&self,from:usize,to:usize)->Option<f32>{self.sends.get(from).and_then(|row|row.get(to)).copied()}
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
     pub fn set_mixer(&mut self,bus:usize,s:MixerStrip)->bool{
         if bus>=33 || !(0.0..=2.0).contains(&s.gain)|| !(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v)){return false;}
@@ -313,7 +322,7 @@ impl Engine {
         }
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
         let mut mix=[0.0;2];let solo=self.mixer[..32].iter().any(|s|s.solo);
-        for (i,frame) in buses.into_iter().enumerate(){let f=self.process_bus(i,if solo&&!self.mixer[i].solo{[0.0;2]}else{frame});mix[0]+=f[0];mix[1]+=f[1];}
+        for i in self.send_order{let f=self.process_bus(i,if solo&&!self.mixer[i].solo{[0.0;2]}else{buses[i]});mix[0]+=f[0];mix[1]+=f[1];let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let gain=self.sends[i][j];buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
         self.process_bus(32,mix).map(|x|x.clamp(-1.0,1.0))
     }
     pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
@@ -397,3 +406,8 @@ mod preview_tests {
 #[cfg(test)] mod synth_tests {use super::*;#[test]fn synth_routes_and_releases(){let mut e=Engine::new(48000,120.0);e.stop();assert!(e.set_synth(0,Some(synth::Synth::default())));e.route(0,7);e.note_on(0,60,0.5,0.01);e.note_on(0,64,0.5,0.01);let mut peak=0.0_f32;for _ in 0..1000{peak=peak.max(e.next_sample().abs());}assert!(peak>0.0);assert!(e.take_peaks()[7][0]>0.0);for _ in 0..8000{e.next_frame();}assert_eq!(e.next_frame(),[0.0;2]);}}
 
 #[cfg(test)] mod expanded_fx_tests {use super::*;#[test] fn tenth_slot_on_master(){let mut e=Engine::new(48000,120.0);assert!(e.set_fx(32,9,effects::Fx::default()));assert!(!e.set_fx(32,10,effects::Fx::default()));e.next_frame();}}
+
+#[cfg(test)] mod send_graph_tests {use super::*;
+#[test] fn rejects_cycles_without_mutation(){let mut e=Engine::new(48000,120.0);assert!(e.set_send(7,2,0.5));assert!(e.set_send(2,1,1.0));assert!(!e.set_send(1,7,1.0));assert_eq!(e.send_gain(1,7),Some(0.0));assert!(e.set_send(7,2,0.0));assert!(e.set_send(1,7,1.0));assert!(!e.set_send(1,1,1.0));assert!(!e.set_send(1,2,f32::NAN));}
+#[test] fn post_fader_send_adds_signal(){let mut e=Engine::new(48000,120.0);e.stop();e.route(0,7);e.set_sample(0,Sample{frames:vec![[1.0;2];8],rate:48000});assert!(e.set_send(7,2,0.5));e.preview(0);assert!((e.next_frame()[0]-0.225).abs()<1e-6);}
+}
