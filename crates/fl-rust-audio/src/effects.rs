@@ -5,7 +5,8 @@ pub struct Fx {pub kind:Kind,pub enabled:bool,pub wet:f32,pub amount:f32}
 impl Default for Fx {fn default()->Self{Self{kind:Kind::Empty,enabled:true,wet:0.5,amount:0.5}}}
 pub struct Processor {buffer:Vec<[f32;2]>,cursor:usize,valid:usize,wet:f32,amount:f32,smoothing:f32,previous:Kind,low:[f32;2],env:f32}
 impl Processor {
- pub fn new(rate:u32)->Self{Self{buffer:vec![[0.0;2];(rate as usize).max(1)],cursor:0,valid:0,wet:0.0,amount:0.0,smoothing:1.0-(-1.0/(0.01*rate.max(1) as f32)).exp(),previous:Kind::Empty,low:[0.0;2],env:0.0}}
+ pub fn new(rate:u32)->Self{Self::with_buffer(rate,true)}
+ pub fn with_buffer(rate:u32,delay:bool)->Self{Self{buffer:if delay{vec![[0.0;2];(rate as usize).max(2)]}else{Vec::new()},cursor:0,valid:0,wet:0.0,amount:0.0,smoothing:1.0-(-1.0/(0.01*rate.max(1) as f32)).exp(),previous:Kind::Empty,low:[0.0;2],env:0.0}}
  pub fn process(&mut self,x:[f32;2],fx:Fx,rate:f32)->[f32;2]{
  if fx.kind!=self.previous { self.previous=fx.kind; self.low=[0.0;2]; self.env=0.0; self.cursor=0; self.valid=0; self.wet=fx.wet; self.amount=fx.amount; }
  if !fx.enabled || fx.kind==Kind::Empty{return x;}
@@ -13,7 +14,7 @@ impl Processor {
  match fx.kind {
  Kind::Delay|Kind::Reverb=>{
  let seconds=if fx.kind==Kind::Delay{0.05+0.7*a}else{0.029+0.07*a};
- let len=self.buffer.len();let d=((seconds*rate) as usize).clamp(1,len.max(2)-1);
+ let len=self.buffer.len();if len<2{return x;}let d=((seconds*rate) as usize).clamp(1,len.max(2)-1);
  let tap=if d<=self.valid {self.buffer[(self.cursor+len-d%len)%len]}else{[0.0;2]};
  let d2=(d/2).max(1); let second=if d2<=self.valid {self.buffer[(self.cursor+len-d2%len)%len]}else{[0.0;2]};
  for k in 0..2{y[k]=if fx.kind==Kind::Reverb{0.65*tap[k]+0.35*second[1-k]}else{tap[k]};self.buffer[self.cursor][k]=x[k]+y[k]*(0.2+0.65*a);}
@@ -46,3 +47,5 @@ impl Processor {
 }
 
 #[cfg(test)] mod chain_tests {use super::*; #[test] fn chain_and_reset(){let mut a=Processor::new(1000);let mut b=Processor::new(1000);let delay=Fx{kind:Kind::Delay,wet:1.0,amount:0.0,enabled:true};let limiter=Fx{kind:Kind::Limiter,wet:1.0,amount:1.0,enabled:true};for i in 0..51{let y=b.process(a.process(if i==0{[1.0;2]}else{[0.0;2]},delay,1000.0),limiter,1000.0);assert!((y[0]-if i==50{0.1}else{0.0}).abs()<1e-6);}a.process([0.0;2],Fx::default(),1000.0);for _ in 0..100{assert_eq!(a.process([0.0;2],delay,1000.0),[0.0;2]);}}}
+
+#[cfg(test)] mod memory_tests {use super::*;#[test] fn empty_slot_has_no_delay_buffer(){let mut p=Processor::with_buffer(48000,false);assert_eq!(p.buffer.capacity(),0);assert_eq!(p.process([0.2;2],Fx::default(),48000.0),[0.2;2]);}}
