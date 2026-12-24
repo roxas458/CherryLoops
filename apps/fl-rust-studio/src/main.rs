@@ -54,7 +54,7 @@ struct Studio {
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
     playlist:bool, song:bool, bank:Vec<Pattern>, pattern_names:Vec<String>, pattern_id:usize, clips:Vec<Clip>, timeline_zoom:f32, clip_drag:Option<(usize,Clip)>,
-    multi:Vec<usize>,multi_channel:usize,selection_origin:Option<egui::Pos2>,note_selected:Option<(usize,usize)>, note_drag:Option<(usize,usize,PianoNote,bool)>, piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
+    group_drag:Option<(usize,Vec<PianoNote>,Vec<usize>)>,multi:Vec<usize>,multi_channel:usize,selection_origin:Option<egui::Pos2>,note_selected:Option<(usize,usize)>, note_drag:Option<(usize,usize,PianoNote,bool)>, piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
     settings: [SamplerSettings;32],
     waves: [Vec<f32>;32],
     info: [(usize,u32);32], pitch: [f32;32], search: String,
@@ -83,7 +83,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -171,7 +171,7 @@ impl Studio {
     fn commit_notes(&mut self,ch:usize,notes:Vec<PianoNote>){
         let mut packed=[None;128];
         for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}
-        if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){self.undo.push((self.pattern_id,ch,std::mem::replace(&mut self.notes[ch],notes)));if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
+        if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if self.group_drag.as_ref().is_none_or(|(_,original,_)|*original==old){self.undo.push((self.pattern_id,ch,old));}if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
     }
     fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
     fn send(&mut self, cmd: Command) -> bool {
@@ -615,10 +615,11 @@ impl eframe::App for Studio {
                                 let start_key=108-((origin.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                                 if let Some(i)=self.notes[ch].iter().rposition(|n|n.key==start_key && start_step>=n.step && start_step<n.step+n.length){
                                     let n=self.notes[ch][i];let edge=r.left()+64.0+(n.step+n.length) as f32*cell.x;
-                                    self.note_drag=Some((ch,i,n,edge-origin.x<6.0));self.note_selected=Some((ch,i));
+                                    if self.multi_channel==ch&&self.multi.len()>1&&self.multi.contains(&i){self.group_drag=Some((ch,self.notes[ch].clone(),self.multi.clone()));}else{self.note_drag=Some((ch,i,n,edge-origin.x<6.0));self.note_selected=Some((ch,i));}
                                 }
                             }
                             if response.dragged(){
+                                if let Some((c,original,indices))=self.group_drag.clone(){if c==ch{let dx=(response.drag_delta().x/cell.x).round() as i32;let dy=-(response.drag_delta().y/cell.y).round() as i32;let notes=move_group(&original,&indices,dx,dy,self.steps);self.commit_notes(ch,notes);}}
                                 if let Some((c,i,n,resize))=self.note_drag{
                                     if c==ch && i<self.notes[ch].len(){
                                         let dx=(response.drag_delta().x/cell.x).round() as i32;
@@ -633,7 +634,7 @@ impl eframe::App for Studio {
                             }
                         }
                     }
-                    if response.drag_stopped(){self.note_drag=None;self.selection_origin=None;}
+                    if response.drag_stopped(){self.note_drag=None;self.group_drag=None;self.selection_origin=None;}
                     ui.label("Velocity");
                     let (vr,edit)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,100.0),egui::Sense::click_and_drag());
                     ui.painter().rect_filled(vr,2.0,egui::Color32::from_gray(24));
@@ -752,3 +753,6 @@ fn toolbar_icon(ui:&mut egui::Ui,kind:usize,active:bool,tip:&str)->egui::Respons
 }
 
 fn recovery_path()->std::path::PathBuf{std::env::temp_dir().join("FLRust-untitled-recovery.flrust")}
+
+fn move_group(original:&[PianoNote],indices:&[usize],dx:i32,dy:i32,steps:usize)->Vec<PianoNote>{let mut out=original.to_vec();let mut x=dx;let mut y=dy;for &i in indices{if let Some(n)=original.get(i){x=x.clamp(-(n.step as i32),steps.saturating_sub(n.step+n.length) as i32);y=y.clamp(21-n.key as i32,108-n.key as i32);}}for &i in indices{if let Some(n)=out.get_mut(i){n.step=(n.step as i32+x) as usize;n.key=(n.key as i32+y) as u8;}}out}
+#[cfg(test)] mod editing_tests{use super::*;#[test]fn group_preserves_intervals(){let notes=[PianoNote{key:60,step:2,length:1,velocity:0.8},PianoNote{key:64,step:6,length:2,velocity:0.7}];let moved=move_group(&notes,&[0,1],99,99,16);assert_eq!(moved[1].step,14);assert_eq!(moved[1].step-moved[0].step,4);assert_eq!(moved[1].key,108);assert_eq!(moved[1].key-moved[0].key,4);}}
