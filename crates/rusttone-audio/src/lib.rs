@@ -92,6 +92,7 @@ impl Engine {
         self.beat += self.bpm / (60.0 * self.sample_rate);
         mix.map(|x| x.clamp(-1.0, 1.0))
     }
+    pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
     pub fn beat(&self) -> f64 { self.beat }
 }
 #[cfg(test)]
@@ -123,5 +124,24 @@ mod tests {
         for s in 0..16 { e.set_step(0, s, false); }
         for _ in 0..48000 { assert_eq!(e.next_sample(), 0.0); }
         assert!((e.beat()-1.0).abs() < 1e-8);
+    }
+}
+
+#[cfg(test)]
+mod stereo_tests {
+    use super::*;
+    #[test]
+    fn four_channels_mix_and_pan() {
+        let mut e = Engine::new(48000, 120.0);
+        for c in 0..4 {
+            e.set_step(c,0,true);
+            e.set_gain(c,0.2);
+            e.set_pan(c, -1.0);
+            e.set_sample(c, Sample { frames: vec![[0.5,0.5]; 4], rate:48000 });
+        }
+        let [l,r]=e.next_frame();
+        assert!((l-0.4).abs()<1e-6); assert_eq!(r,0.0);
+        assert_eq!(e.current_step(),Some(0));
+        e.stop(); assert_eq!(e.current_step(),None); assert_eq!(e.next_frame(),[0.0;2]);
     }
 }
