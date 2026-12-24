@@ -1,0 +1,21 @@
+name: FL Rust Studio validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/0.5.0-professional-ui]
+    paths: ['.github/workflows/validation.yml']
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - run: cargo fmt --all -- --check
+        continue-on-error: true
+      - run: cargo check --workspace --all-targets
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets
