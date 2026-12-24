@@ -1,14 +1,15 @@
 use fl_rust_audio::PianoNote;
 use midly::{Smf,Header,Format,Timing,TrackEvent,TrackEventKind,MidiMessage,MetaMessage};
 use midly::num::{u4,u7,u15,u28};
-pub fn import(bytes:&[u8],steps:usize)->Result<Vec<PianoNote>,String>{
+pub fn import_tracks(bytes:&[u8],steps:usize)->Result<Vec<(String,Vec<PianoNote>)>,String>{
  let smf=Smf::parse(bytes).map_err(|e|e.to_string())?;
  if smf.header.format==Format::Sequential{return Err("Sequential MIDI format unsupported".into());}
  let Timing::Metrical(ppq)=smf.header.timing else{return Err("SMPTE timing unsupported".into());};
  let ppq=ppq.as_int() as u64;if ppq==0{return Err("Invalid MIDI division".into());}
  let quant=|tick:u64| (tick.saturating_mul(4).saturating_add(ppq/2)/ppq) as usize;
- let mut notes=Vec::new();
- for track in &smf.tracks{
+ let mut tracks=Vec::new();
+ for (index,track) in smf.tracks.iter().enumerate(){
+ let mut groups:[Vec<PianoNote>;16]=std::array::from_fn(|_|Vec::new());
  let mut tick=0u64;let mut held=std::collections::HashMap::<(u8,u8),std::collections::VecDeque<(u64,u8)>>::new();
  for event in track{tick=tick.saturating_add(event.delta.as_int() as u64);
  if let TrackEventKind::Midi{channel,message}=event.kind{
@@ -19,16 +20,18 @@ pub fn import(bytes:&[u8],steps:usize)->Result<Vec<PianoNote>,String>{
  if let Some((start,vel))=held.get_mut(&(ch,key.as_int())).and_then(|q|q.pop_front()){
  let step=quant(start);let end=quant(tick).max(step.saturating_add(1));
  if step>=steps||end>steps||!(21..=108).contains(&key.as_int()){return Err("MIDI exceeds current pattern length or piano range".into());}
- if notes.len()>=128{return Err("MIDI exceeds 128 notes per channel".into());}
+ let notes=&mut groups[ch as usize];if notes.len()>=128{return Err("MIDI exceeds 128 notes per channel".into());}
  notes.push(PianoNote{key:key.as_int(),step,length:end-step,velocity:vel as f32/127.0});
  }},
  _=>{}
  }
  }}
  if held.values().any(|q|!q.is_empty()){return Err("MIDI contains unfinished notes".into());}
+ for (channel,mut notes) in groups.into_iter().enumerate(){if !notes.is_empty(){notes.sort_by_key(|n|(n.step,n.key));tracks.push((format!("Track {} / MIDI {}",index+1,channel+1),notes));if tracks.len()>32{return Err("MIDI exceeds 32 instrument groups".into());}}}
  }
- notes.sort_by_key(|n|(n.step,n.key));Ok(notes)
+ Ok(tracks)
 }
+pub fn import(bytes:&[u8],steps:usize)->Result<Vec<PianoNote>,String>{let mut notes:Vec<_>=import_tracks(bytes,steps)?.into_iter().flat_map(|(_,n)|n).collect();if notes.len()>128{return Err("MIDI exceeds 128 notes per channel".into());}notes.sort_by_key(|n|(n.step,n.key));Ok(notes)}
 pub fn export(notes:&[PianoNote],bpm:f64)->Result<Vec<u8>,String>{
  let mut events=Vec::new();
  for n in notes{
