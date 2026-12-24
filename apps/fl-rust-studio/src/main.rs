@@ -152,6 +152,7 @@ impl Studio {
         }
         if p.clips.iter().any(|c|c.pattern>=bank.len()||c.track>=128||c.start>=4096){return Err("Invalid playlist clip".into());}
         let mut engine=Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed),p.bpm));
+        engine.enable_parameter_smoothing(true);
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t|(t.step,t.bpm)).collect()){return Err("Invalid tempo map".into());}
         let mut waves=std::array::from_fn(|_|Vec::new());let mut info=[(0,0);32];let mut missing=0;
         restore_sends(&mut engine,&p)?;
@@ -251,6 +252,7 @@ impl Studio {
         let meter=Arc::new(Meter::default());
         let (mut tx,retired,stream)=open_audio(&self.audio_preferences,meter.clone()).map_err(|e|e.to_string())?;
         let mut engine=Box::new(Engine::new(meter.rate.load(Ordering::Relaxed),p.bpm));
+        engine.enable_parameter_smoothing(true);
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t|(t.step,t.bpm)).collect()){return Err("Invalid tempo map".into());}
         
         restore_sends(&mut engine,&p)?;
@@ -844,6 +846,7 @@ fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>, p
 }
 fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,config:&cpal::StreamConfig,mut rx:Consumer<Command>,mut retired:Producer<Retired>,meter:Arc<Meter>)->Result<cpal::Stream,cpal::BuildStreamError>{
     let mut engine=Box::new(Engine::new(config.sample_rate.0,120.0));
+        engine.enable_parameter_smoothing(true);
     engine.stop();
     let channels=config.channels as usize;
     let rate=config.sample_rate.0 as f64;

@@ -210,6 +210,10 @@ impl Engine {
     }
     pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
     pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
+    /// Render into caller-owned memory without allocating a new output buffer.
+    pub fn render_block(&mut self, output: &mut [[f32;2]]) {
+        for frame in output { *frame = self.next_frame(); }
+    }
     pub fn next_frame(&mut self) -> [f32; 2] {
         if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
         let step = (self.beat * 4.0).floor() as usize % self.steps;
@@ -432,3 +436,5 @@ mod preview_tests {
 #[cfg(test)]mod transaction_validation_tests{use super::*;#[test]fn invalid_batch_changes_nothing(){let mut e=Engine::new(48000,120.0);let mut b=[None;33];b[0]=Some(MixerStrip{gain:0.5,..Default::default()});b[1]=Some(MixerStrip{gain:f32::NAN,..Default::default()});assert!(!e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,1.0);b[1]=Some(MixerStrip{gain:0.25,..Default::default()});assert!(e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,0.5);assert_eq!(e.mixer[1].gain,0.25);}}
 
 #[cfg(test)]mod smoothing_tests{use super::*;#[test]fn gain_transition_is_gradual(){let mut e=Engine::new(48000,120.0);e.enable_parameter_smoothing(true);e.set_mixer(0,MixerStrip{gain:0.0,..Default::default()});let first=e.process_bus_pair(0,[1.0;2]).1[0];assert!(first>0.9&&first<1.0);for _ in 0..4800{e.process_bus_pair(0,[1.0;2]);}assert!(e.smooth_gain[0]<0.001);}}
+
+#[cfg(test)]mod block_tests{use super::*;#[test]fn block_matches_frame_rendering(){let mut a=Engine::new(48000,120.0);let mut b=Engine::new(48000,120.0);let mut frames=[[0.0;2];128];a.render_block(&mut frames);for f in frames{assert_eq!(f,b.next_frame());}a.render_block(&mut []);assert_eq!(a.next_frame(),b.next_frame());}}
