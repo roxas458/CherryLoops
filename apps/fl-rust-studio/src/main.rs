@@ -50,6 +50,7 @@ struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNo
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    browser_cache:BrowserCache,
     mixer_docked:bool,piano_docked:bool,workspace_tab:usize,
     rack_docked:bool,rack_compact:bool,
     piano_offset:usize,
@@ -90,7 +91,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -552,14 +553,14 @@ impl eframe::App for Studio {
                 if self.browser_tab==0||self.browser_tab==2{ui.collapsing("Instruments",|ui|{if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}});}
                 if self.browser_tab==0||self.browser_tab==3{
                 ui.separator();
-                if ui.button("Open folder").clicked() { self.pick_folder(); }
+                ui.horizontal(|ui|{if ui.button("Open folder").clicked(){self.pick_folder();self.browser_cache.clear();}if ui.button("Refresh").clicked(){self.browser_cache.clear();}});
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
                 ui.label(format!("Load into channel {}",self.selected+1));
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
                 let mut load = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(root)=&self.folder {
-                        browser_tree(ui,root,&self.search,0,&mut load);
+                        browser_tree(ui,root,&self.search.to_lowercase(),0,&mut load,&mut self.browser_cache);
                     }
                 });
                 if let Some(path)=load { self.load_sample(self.selected,path); }}
@@ -685,7 +686,7 @@ impl eframe::App for Studio {
             window.show(ctx,|ui|{self.piano_ui(ui);});
         }
         self.piano_open=open;
-        ctx.request_repaint_after(std::time::Duration::from_millis(if self.low_performance{150}else if self.meter.step.load(Ordering::Relaxed)==0{100}else{33}));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if self.low_performance{if self.meter.step.load(Ordering::Relaxed)==0{500}else{150}}else if self.meter.step.load(Ordering::Relaxed)==0{100}else{33}));
     }
 }
 fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
@@ -777,15 +778,20 @@ fn knob(ui:&mut egui::Ui,value:&mut f32,min:f32,max:f32,label:&str)->bool {
     *value!=old
 }
 
-fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>){
+type BrowserCache=std::collections::HashMap<std::path::PathBuf,std::sync::Arc<Vec<(std::path::PathBuf,String,String,bool)>>>;
+fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>,cache:&mut BrowserCache){
  if depth>16{return;}
+ if !cache.contains_key(root){
+ if cache.len()>=128{cache.clear();}
  let Ok(entries)=std::fs::read_dir(root) else {ui.weak("Folder unavailable");return;};
- let mut entries:Vec<_>=entries.filter_map(Result::ok).collect();entries.sort_by_key(|e|(!e.file_type().map(|t|t.is_dir()).unwrap_or(false),e.file_name()));
- for entry in entries.into_iter().take(2000){let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();let Ok(kind)=entry.file_type() else{continue;};
- if kind.is_dir(){egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(&path).show(ui,|ui|browser_tree(ui,&path,search,depth+1,load));}
- else if kind.is_file()&&path.extension().is_some_and(|e|e.eq_ignore_ascii_case("wav"))&&name.to_lowercase().contains(&search.to_lowercase()){
- let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*load=Some(path.clone());}response.dnd_set_drag_payload(path);
- }}
+ let mut rows:Vec<_>=entries.filter_map(Result::ok).filter_map(|e|{let kind=e.file_type().ok()?;let path=e.path();if !kind.is_dir()&&!(kind.is_file()&&path.extension().is_some_and(|x|x.eq_ignore_ascii_case("wav"))){return None;}let name=e.file_name().to_string_lossy().into_owned();let lower=name.to_lowercase();Some((path,name,lower,kind.is_dir()))}).take(2000).collect();
+ rows.sort_by(|a,b|(!a.3,&a.2).cmp(&(!b.3,&b.2)));cache.insert(root.to_owned(),std::sync::Arc::new(rows));
+ }
+ let rows=cache[root].clone();
+ for (path,name,lower,dir) in rows.iter(){
+ if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,cache));}
+ else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}}
+ }
 }
 
 fn toolbar_icon(ui:&mut egui::Ui,kind:usize,active:bool,tip:&str)->egui::Response{
