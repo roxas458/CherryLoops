@@ -1,8 +1,8 @@
-# Cherry Loops changelog
+# FL-Rust changelog
 
 ## 0.2.0 — Development preview
 
-- Rebrand RustTone Studio as Cherry Loops (CL Studio).
+- Rebrand RustTone Studio as FL-Rust (FL Rust Studio).
 - Rename Cargo packages and executable.
 - Dynamic Channel Rack, sampler controls, Piano Roll, Playlist, mixer and native effects.
 - Retain manual Windows and Linux CI builds.
