@@ -34,7 +34,7 @@ fn main() -> eframe::Result {
         style.spacing.button_padding = egui::vec2(6.0,3.0);
         cc.egui_ctx.set_style(style);
         let mut studio=Studio::new();
-        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
         studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
         let recovery=recovery_path();if recovery.is_file()&&rfd::MessageDialog::new().set_title("Project recovery").set_description("Open the last untitled recovery snapshot?").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{studio.recover(&recovery);}
         Ok(Box::new(studio))
@@ -44,12 +44,13 @@ fn main() -> eframe::Result {
 }
 enum Retired { Engine(Box<Engine>), Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
-struct Workspace {folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
+struct Workspace {#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    piano_max:bool,rack_pin:bool,mixer_pin:bool,
     saved_snapshot:Option<Vec<u8>>,last_backup:std::time::Instant,drums:[Option<usize>;32],project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
     undo:Vec<(usize,usize,Vec<PianoNote>)>,redo:Vec<(usize,usize,Vec<PianoNote>)>,clipboard:Vec<PianoNote>,
     rack_open:bool,synth_open:bool,low_performance:bool,browser_tab:usize,piano_zoom:f32,piano_tool:usize,
@@ -86,7 +87,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -184,7 +185,7 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
-    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
+    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){let path=self.project_path.as_ref().map(|p|p.with_extension("autosave.flrust")).unwrap_or_else(recovery_path);if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let tmp=path.with_extension("tmp");if let Err(e)=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,&path)){self.status=format!("Autosave failed: {e}");}}}}
@@ -282,9 +283,9 @@ impl eframe::App for Studio {
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
         let mut rack_open=self.rack_open;
-        if rack_open {egui::Window::new("Channel Rack").open(&mut rack_open).default_size([900.0,540.0]).show(ctx, |ui| {
+        if rack_open {egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).default_size([900.0,540.0]).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui,|ui| {
-            if ui.button("Piano Roll").clicked() { self.piano_open=true; }
+            ui.horizontal(|ui|{ui.checkbox(&mut self.rack_pin,"Lock position");if ui.button("Piano Roll (F7)").clicked(){self.piano_open=true;}ui.label(format!("{} / 32 channels",self.active.iter().filter(|&&v|v).count()));});
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt("pattern_select").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{
                     for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
@@ -461,7 +462,8 @@ impl eframe::App for Studio {
 
         let mut mixer_open=self.mixer_open;
         if mixer_open {
-            egui::Window::new("Mixer").open(&mut mixer_open).default_size([1050.0,480.0]).show(ctx,|ui|{
+            egui::Window::new("Mixer").open(&mut mixer_open).movable(!self.mixer_pin).default_size([1050.0,480.0]).show(ctx,|ui|{
+                ui.checkbox(&mut self.mixer_pin,"Lock position");
                 egui::ScrollArea::horizontal().show(ui,|ui|{
                     ui.horizontal_top(|ui|{
                         for bus in std::iter::once(32).chain(0..32){
@@ -556,7 +558,10 @@ impl eframe::App for Studio {
             });
         let mut open=self.piano_open;
         if open {
-            egui::Window::new("Piano Roll").open(&mut open).default_size([1100.0,680.0]).resizable(true).min_width(420.0).show(ctx,|ui|{
+            let mut window=egui::Window::new("Piano Roll").open(&mut open).default_size([1100.0,680.0]).resizable(true).min_width(420.0);
+            if self.piano_max{let rect=ctx.available_rect().shrink(8.0);window=window.fixed_pos(rect.min).fixed_size(rect.size()).movable(false).resizable(false);}
+            window.show(ctx,|ui|{
+                ui.horizontal(|ui|{if ui.button(if self.piano_max{"Restore window"}else{"Maximize"}).clicked(){self.piano_max=!self.piano_max;}if ui.button("Reset zoom").clicked(){self.piano_zoom=1.0;}});
                 let ch=self.selected;
                 if self.multi_channel!=ch{self.multi.clear();self.multi_channel=ch;}
                 self.multi.retain(|&i|i<self.notes[ch].len());
@@ -585,10 +590,11 @@ impl eframe::App for Studio {
                         if y+cell.y<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
                         let black=[1,3,6,8,10].contains(&(key%12));
                         let color=if black {egui::Color32::from_gray(45)} else {egui::Color32::from_gray(205)};
-                        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(62.0,cell.y-1.0)),0.0,color);
+                        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(if black{44.0}else{62.0},cell.y-1.0)),1.0,color);
                         p.text(egui::pos2(r.left()+4.0,y+10.0),egui::Align2::LEFT_CENTER,format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(key%12) as usize],key/12-1),egui::FontId::proportional(11.0),if black{egui::Color32::WHITE}else{egui::Color32::BLACK});
                         for step in 0..self.steps {
                             let x=r.left()+64.0+step as f32*cell.x;
+                            if x+cell.x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}
                             p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {49} else {57}));
                         }
                     }
