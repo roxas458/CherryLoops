@@ -19,13 +19,16 @@ enum Command {
 }
 fn main() -> eframe::Result {
     std::panic::set_hook(Box::new(|info| {let message=format!("{info}\n{}",std::backtrace::Backtrace::force_capture());eprintln!("{message}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),message);}));
-    let result=eframe::run_native("FL Rust Studio 0.2.0", eframe::NativeOptions {
+    let result=eframe::run_native("FL Rust Studio 0.3.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = egui::Color32::from_rgb(35,40,43);
+        style.visuals.panel_fill = egui::Color32::from_rgb(38,43,47);
+        style.visuals.window_fill=egui::Color32::from_rgb(44,49,53);
+        style.visuals.widgets.inactive.bg_fill=egui::Color32::from_rgb(55,61,66);
+        style.visuals.widgets.hovered.bg_fill=egui::Color32::from_rgb(75,82,88);
         style.visuals.selection.bg_fill = egui::Color32::from_rgb(157,62,86);
         style.spacing.item_spacing = egui::vec2(4.0,4.0);
         style.spacing.button_padding = egui::vec2(6.0,3.0);
@@ -224,25 +227,34 @@ impl eframe::App for Studio {
                     ui.checkbox(&mut self.low_performance,"Low Performance");
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
-                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.3.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
 
             ui.horizontal(|ui| {
-                if toolbar_icon(ui,0,false,"Play").clicked() && self.save_pattern() { self.send(Command::Play); }
+                
                 for song in [false,true] {
                     if ui.selectable_label(self.song==song,if song {"Song"}else{"Pattern"}).clicked() && self.save_pattern() && self.send(Command::Song(song)){self.song=song;}
                 }
-                if toolbar_icon(ui,2,true,"Playlist (F5)").clicked(){self.playlist=true;} if toolbar_icon(ui,3,self.rack_open,"Channel Rack (F6)").clicked(){self.rack_open=!self.rack_open;} if toolbar_icon(ui,4,self.piano_open,"Piano Roll (F7)").clicked(){self.piano_open=!self.piano_open;} if toolbar_icon(ui,5,self.mixer_open,"Mixer (F9)").clicked(){self.mixer_open=!self.mixer_open;} if toolbar_icon(ui,6,self.synth_open,"FL Rust Synth").clicked(){self.synth_open=!self.synth_open;}
-                if toolbar_icon(ui,1,false,"Stop").clicked() { self.send(Command::Stop); }
+                if toolbar_icon(ui,0,false,"Play").clicked() && self.save_pattern(){self.send(Command::Play);}
+                if toolbar_icon(ui,1,false,"Stop").clicked(){self.send(Command::Stop);}
+                ui.separator();
+                if toolbar_icon(ui,2,self.playlist,"Playlist (F5)").clicked(){self.playlist=true;} if toolbar_icon(ui,3,self.rack_open,"Channel Rack (F6)").clicked(){self.rack_open=!self.rack_open;} if toolbar_icon(ui,4,self.piano_open,"Piano Roll (F7)").clicked(){self.piano_open=!self.piano_open;} if toolbar_icon(ui,5,self.mixer_open,"Mixer (F9)").clicked(){self.mixer_open=!self.mixer_open;} if toolbar_icon(ui,6,self.synth_open,"FL Rust Synth").clicked(){self.synth_open=!self.synth_open;}
+                ui.separator();
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
                 let step=self.meter.step.load(Ordering::Relaxed).saturating_sub(1);
                 let secs=step as f64*15.0/self.bpm;
                 ui.label(egui::RichText::new(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64)).monospace().size(24.0).color(egui::Color32::from_rgb(190,215,220)));
+                ui.separator();
                 let mut bpm = self.bpm;
                 if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)) { self.bpm=bpm; }
+                ui.separator();
+                let mut selected=self.pattern_id;
+                egui::ComboBox::from_id_salt("transport_pattern").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{for (i,name) in self.pattern_names.iter().enumerate(){ui.selectable_value(&mut selected,i,name);}});
+                if selected!=self.pattern_id{self.choose_pattern(selected);}
+                ui.label(format!("{} Hz",self.meter.rate.load(Ordering::Relaxed)));
             });
         });
         if self.browser {
@@ -544,7 +556,7 @@ impl eframe::App for Studio {
             });
         let mut open=self.piano_open;
         if open {
-            egui::Window::new("Piano Roll").open(&mut open).default_size([1100.0,680.0]).show(ctx,|ui|{
+            egui::Window::new("Piano Roll").open(&mut open).default_size([1100.0,680.0]).resizable(true).min_width(420.0).show(ctx,|ui|{
                 let ch=self.selected;
                 if self.multi_channel!=ch{self.multi.clear();self.multi_channel=ch;}
                 self.multi.retain(|&i|i<self.notes[ch].len());
@@ -577,7 +589,7 @@ impl eframe::App for Studio {
                         p.text(egui::pos2(r.left()+4.0,y+10.0),egui::Align2::LEFT_CENTER,format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(key%12) as usize],key/12-1),egui::FontId::proportional(11.0),if black{egui::Color32::WHITE}else{egui::Color32::BLACK});
                         for step in 0..self.steps {
                             let x=r.left()+64.0+step as f32*cell.x;
-                            p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {32} else {40}));
+                            p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {49} else {57}));
                         }
                     }
                     for (index,n) in self.notes[ch].iter().enumerate() {
