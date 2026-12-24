@@ -24,15 +24,16 @@ fn main() -> eframe::Result {
     }, Box::new(|cc| {
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = egui::Color32::from_rgb(25,29,36);
-        style.visuals.selection.bg_fill = egui::Color32::from_rgb(54,125,108);
-        style.spacing.item_spacing = egui::vec2(8.0,8.0);
-        style.spacing.button_padding = egui::vec2(10.0,6.0);
+        style.visuals.panel_fill = egui::Color32::from_rgb(35,40,43);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(157,62,86);
+        style.spacing.item_spacing = egui::vec2(4.0,4.0);
+        style.spacing.button_padding = egui::vec2(6.0,3.0);
         cc.egui_ctx.set_style(style);
         Ok(Box::new(Studio::new()))
     }))
 }
 struct Studio {
+    rack_open:bool,
     synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
@@ -66,7 +67,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:false,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { rack_open:false,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -141,13 +142,13 @@ impl eframe::App for Studio {
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
-            ui.heading("CHERRY LOOPS / CL STUDIO");
+
             ui.horizontal(|ui| {
                 if ui.button("Play").clicked() && self.save_pattern() { self.send(Command::Play); }
                 for song in [false,true] {
                     if ui.selectable_label(self.song==song,if song {"Song"}else{"Pattern"}).clicked() && self.save_pattern() && self.send(Command::Song(song)){self.song=song;}
                 }
-                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;}
+                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;}
                 if ui.button("Stop").clicked() { self.send(Command::Stop); }
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
@@ -157,7 +158,10 @@ impl eframe::App for Studio {
         });
         if self.browser {
             egui::SidePanel::left("browser").default_width(240.0).resizable(true).show(ctx, |ui| {
-                ui.heading("Sample Browser");
+                ui.label(egui::RichText::new("Browser").strong());
+                ui.collapsing("Current project",|ui|{ui.label(format!("{} patterns",self.bank.len()));ui.label(format!("{} channels",self.active.iter().filter(|v|**v).count()));});
+                ui.collapsing("Instruments",|ui|{if ui.button("CL Synth").clicked(){self.rack_open=true;}});
+                ui.separator();
                 if ui.button("Open folder").clicked() { self.pick_folder(); }
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
                 ui.label(format!("Load into channel {}",self.selected+1));
@@ -173,8 +177,9 @@ impl eframe::App for Studio {
             });
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Channel Rack");
+        let mut rack_open=self.rack_open;
+        if rack_open {egui::Window::new("Channel Rack").open(&mut rack_open).default_size([900.0,540.0]).show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui,|ui| {
             if ui.button("Piano Roll").clicked() { self.piano_open=true; }
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_salt("pattern_select").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{
@@ -340,7 +345,8 @@ impl eframe::App for Studio {
                 let h=v*rect.height()*0.45;
                 painter.line_segment([egui::pos2(x,rect.center().y-h),egui::pos2(x,rect.center().y+h)],egui::Stroke::new(1.5,egui::Color32::from_rgb(90,190,160)));
             }
-        });
+        });});}
+        self.rack_open=rack_open;
         let mut mixer_open=self.mixer_open;
         if mixer_open {
             egui::Window::new("Mixer").open(&mut mixer_open).default_size([1050.0,480.0]).show(ctx,|ui|{
@@ -393,13 +399,16 @@ impl eframe::App for Studio {
             if (old.kind!=fx.kind||old.enabled!=fx.enabled||old.wet!=fx.wet||old.amount!=fx.amount)&&self.send(Command::Effect(bus,slot,fx)){self.effects[bus][slot]=fx;}
             if !open{self.fx_editor=None;}
         }
-        let mut playlist=self.playlist;
-        if playlist {
-            egui::Window::new("Playlist").open(&mut playlist).default_size([900.0,360.0]).show(ctx,|ui|{
+        egui::SidePanel::left("pattern_bank").default_width(115.0).resizable(true).show(ctx,|ui|{
+            ui.label(egui::RichText::new("Patterns").strong());
+            for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
+        });
+        egui::CentralPanel::default().show(ctx,|ui|{
+                ui.label(egui::RichText::new("Playlist — Arrangement").strong());
                 ui.label("Click to place selected pattern; right-click to remove; drag to move.");
                 ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
                 egui::ScrollArea::both().show(ui,|ui|{
-                    let w=self.timeline_zoom;let h=36.0;
+                    let w=self.timeline_zoom;let h=(ui.available_height()/8.0).max(36.0);
                     let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,8.0*h),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for t in 0..8 {
@@ -407,10 +416,11 @@ impl eframe::App for Studio {
                         p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
                         for bar in 0..16 {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_gray(if bar%2==0{35}else{42}));}
                     }
+                    for step in 0..=256 {let x=r.left()+80.0+step as f32*w;p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
                     for c in &self.clips{
                         let len=if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps};
                         let rect=egui::Rect::from_min_size(egui::pos2(r.left()+80.0+c.start as f32*w,r.top()+c.track as f32*h),egui::vec2(len as f32*w-2.0,h-3.0));
-                        p.rect_filled(rect,3.0,egui::Color32::from_rgb(50,120,105));
+                        p.rect_filled(rect,3.0,egui::Color32::from_rgb(153,64,87));
                         p.text(rect.left_center()+egui::vec2(4.0,0.0),egui::Align2::LEFT_CENTER,&self.pattern_names[c.pattern],egui::FontId::proportional(12.0),egui::Color32::WHITE);
                     }
                     if self.song {let step=self.meter.step.load(Ordering::Relaxed);if step>0{let x=r.left()+80.0+(step-1) as f32*w;p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(2.0,egui::Color32::GOLD));}}
@@ -427,8 +437,6 @@ impl eframe::App for Studio {
                     if response.drag_stopped(){self.clip_drag=None;}
                 });
             });
-        }
-        self.playlist=playlist;
         let mut open=self.piano_open;
         if open {
             egui::Window::new("Piano Roll").open(&mut open).default_size([900.0,480.0]).show(ctx,|ui|{
