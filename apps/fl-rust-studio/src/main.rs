@@ -20,7 +20,7 @@ enum Command {
     Route(usize,usize), Mixer(usize,MixerStrip),
     Store(usize,Box<Pattern>), SelectPattern(usize), Arrangement([Option<Clip>;128]), Song(bool),
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
-    Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
+    Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), BrowserPreview(Sample), StopBrowserPreview, Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
     std::panic::set_hook(Box::new(|info| {let message=format!("{info}\n{}",std::backtrace::Backtrace::force_capture());eprintln!("{message}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),message);}));
@@ -634,11 +634,14 @@ impl eframe::App for Studio {
                 ui.label(format!("Load into channel {}",self.selected+1));
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
                 let mut load = None;
+                let mut preview = None;
+                if ui.button("Stop preview").clicked(){self.send(Command::StopBrowserPreview);}
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if let Some(root)=&self.folder {
-                        browser_tree(ui,root,&self.search.to_lowercase(),0,&mut load,&mut self.browser_cache);
+                        browser_tree(ui,root,&self.search.to_lowercase(),0,&mut load,&mut preview,&mut self.browser_cache);
                     }
                 });
+                if let Some(path)=preview {match Sample::load(&path){Ok(sample)=>{self.send(Command::BrowserPreview(sample));},Err(e)=>self.status=e.to_string()}}
                 if let Some(path)=load { self.load_sample(self.selected,path); }}
             });
         }
@@ -785,12 +788,16 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
     let channels=config.channels as usize;
     let rate=config.sample_rate.0 as f64;
     let mut smoothed=0.0_f32;
+    let mut preview:Option<Sample>=None;
+    let mut preview_pos=0.0_f64;
     device.build_output_stream(config,move |data:&mut [T],_|{
         let started=std::time::Instant::now();
         for _ in 0..64 {
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
+                Command::BrowserPreview(sample)=>{if let Some(old)=preview.replace(sample){let _=retired.push(Retired::Sample(old));}preview_pos=0.0;},
+                Command::StopBrowserPreview=>{if let Some(old)=preview.take(){let _=retired.push(Retired::Sample(old));}},
                 Command::Restore(next)=>{let old=std::mem::replace(&mut engine,next);let _=retired.push(Retired::Engine(old));},
                 Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f,p)=>{if let Some(old)=engine.swap_fx(b,s,f,p){let _=retired.push(Retired::Effect(old));}}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(Retired::Sample(old));}},
@@ -805,7 +812,9 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
         }
         let mut peak = [0.0_f32; 2];
         for frame in data.chunks_mut(channels) {
-            let [l,r]=engine.next_frame();
+            let [mut l,mut r]=engine.next_frame();
+            if let Some(sample)=preview.as_ref(){if let Some([a,b])=sample.frame(preview_pos){l=(l+a*0.35).clamp(-1.0,1.0);r=(r+b*0.35).clamp(-1.0,1.0);preview_pos+=sample.rate as f64/rate;}}
+            if preview.as_ref().is_some_and(|sample|preview_pos>=sample.frames.len() as f64)&&!retired.is_full(){if let Some(old)=preview.take(){let _=retired.push(Retired::Sample(old));}}
             peak[0]=peak[0].max(l.abs()); peak[1]=peak[1].max(r.abs());
             for (i,x) in frame.iter_mut().enumerate() { *x=T::from_sample(if channels==1 {(l+r)*0.5} else if i==0 {l} else if i==1 {r} else {0.0}); }
         }
@@ -859,7 +868,7 @@ fn knob(ui:&mut egui::Ui,value:&mut f32,min:f32,max:f32,label:&str)->bool {
 }
 
 type BrowserCache=std::collections::HashMap<std::path::PathBuf,std::sync::Arc<Vec<(std::path::PathBuf,String,String,bool)>>>;
-fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>,cache:&mut BrowserCache){
+fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>,preview:&mut Option<std::path::PathBuf>,cache:&mut BrowserCache){
  if depth>16{return;}
  if !cache.contains_key(root){
  if cache.len()>=128{cache.clear();}
@@ -869,8 +878,8 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  }
  let rows=cache[root].clone();
  for (path,name,lower,dir) in rows.iter(){
- if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,cache));}
- else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}}
+ if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
+ else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview WAV").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
  }
 }
 
