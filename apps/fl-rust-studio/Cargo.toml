@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 cpal.workspace = true
-fl-rust-audio = { path = "../../crates/rusttone-audio" }
+fl-rust-audio = { path = "../../crates/fl-rust-audio" }
 eframe = "0.31"
 rfd = "0.15"
 rtrb = "0.3"
