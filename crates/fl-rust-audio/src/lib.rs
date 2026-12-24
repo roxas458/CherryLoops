@@ -39,6 +39,7 @@ pub struct Engine {
     synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;10];33], processors:Vec<effects::Processor>,
     pre_masks:[u32;32],solo_safe:[bool;32],direct:[bool;32],sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
+    smooth_gain:[f32;33],smooth_pan:[f32;33],smooth_coeff:f32,smoothing:bool,
     eq_coeff:[f32;2],eq_gain:[[f32;3];33],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
@@ -79,7 +80,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),smooth_gain:[1.0;33],smooth_pan:[0.0;33],smooth_coeff:1.0-(-1.0/(0.005*sample_rate.max(1) as f32)).exp(),smoothing:false,eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -156,8 +157,10 @@ impl Engine {
         self.eq_gain[bus]=s.eq.map(|db|10_f32.powf(db/20.0));self.mixer[bus]=s;true
     }
     pub fn take_peaks(&mut self)->[[f32;2];33]{std::mem::replace(&mut self.peaks,[[0.0;2];33])}
+    pub fn enable_parameter_smoothing(&mut self,enabled:bool){self.smoothing=enabled;for i in 0..33{self.smooth_gain[i]=self.mixer[i].gain;self.smooth_pan[i]=self.mixer[i].pan;}}
     fn process_bus_pair(&mut self,i:usize,mut frame:[f32;2])->([f32;2],[f32;2]){
-        let s=self.mixer[i];
+        let mut s=self.mixer[i];
+        if self.smoothing{self.smooth_gain[i]+=(s.gain-self.smooth_gain[i])*self.smooth_coeff;self.smooth_pan[i]+=(s.pan-self.smooth_pan[i])*self.smooth_coeff;s.gain=self.smooth_gain[i];s.pan=self.smooth_pan[i];}
         if frame==[0.0;2]&&!s.eq_enabled&&self.fx[i].iter().all(|f|f.kind==effects::Kind::Empty){return ([0.0;2],[0.0;2]);}
         if s.eq_enabled {
             let [a,b]=self.eq_coeff;let g=self.eq_gain[i];
@@ -427,3 +430,5 @@ mod preview_tests {
 #[cfg(test)] mod dsp_cache_tests{use super::*;#[test]fn cached_eq_updates(){let mut e=Engine::new(48000,120.0);assert!(e.set_mixer(2,MixerStrip{eq:[6.0,0.0,-6.0],eq_enabled:true,..Default::default()}));assert!((e.eq_gain[2][0]-10.0_f32.powf(0.3)).abs()<1e-6);assert_eq!(e.process_bus_pair(3,[0.0;2]),([0.0;2],[0.0;2]));}}
 
 #[cfg(test)]mod transaction_validation_tests{use super::*;#[test]fn invalid_batch_changes_nothing(){let mut e=Engine::new(48000,120.0);let mut b=[None;33];b[0]=Some(MixerStrip{gain:0.5,..Default::default()});b[1]=Some(MixerStrip{gain:f32::NAN,..Default::default()});assert!(!e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,1.0);b[1]=Some(MixerStrip{gain:0.25,..Default::default()});assert!(e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,0.5);assert_eq!(e.mixer[1].gain,0.25);}}
+
+#[cfg(test)]mod smoothing_tests{use super::*;#[test]fn gain_transition_is_gradual(){let mut e=Engine::new(48000,120.0);e.enable_parameter_smoothing(true);e.set_mixer(0,MixerStrip{gain:0.0,..Default::default()});let first=e.process_bus_pair(0,[1.0;2]).1[0];assert!(first>0.9&&first<1.0);for _ in 0..4800{e.process_bus_pair(0,[1.0;2]);}assert!(e.smooth_gain[0]<0.001);}}
