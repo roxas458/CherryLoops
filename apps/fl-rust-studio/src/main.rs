@@ -30,7 +30,7 @@ fn main() -> eframe::Result {
     }, Box::new(|cc| {
         ui::apply_theme(&cc.egui_ctx);
         let mut studio=Studio::new();
-        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.theme=p.theme.min(2);apply_workspace_theme(&cc.egui_ctx,studio.theme);studio.midi_filter=p.midi_filter.min(16);studio.midi_fixed_route=p.midi_fixed_route;studio.midi_route=p.midi_route.map(|i|i.min(31));studio.mixer_docked=p.mixer_docked;studio.piano_docked=p.piano_docked;studio.workspace_tab=p.workspace_tab.min(2);studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.russian=p.russian;studio.theme=p.theme.min(2);apply_workspace_theme(&cc.egui_ctx,studio.theme);studio.midi_filter=p.midi_filter.min(16);studio.midi_fixed_route=p.midi_fixed_route;studio.midi_route=p.midi_route.map(|i|i.min(31));studio.mixer_docked=p.mixer_docked;studio.piano_docked=p.piano_docked;studio.workspace_tab=p.workspace_tab.min(2);studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
         studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
         let recovery=recovery_path();if recovery.is_file()&&rfd::MessageDialog::new().set_title("Project recovery").set_description("Open the last untitled recovery snapshot?").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{studio.recover(&recovery);}
         Ok(Box::new(studio))
@@ -40,12 +40,12 @@ fn main() -> eframe::Result {
 }
 enum Retired { Engine(Box<Engine>), Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
-struct Workspace {#[serde(default)] theme:usize,#[serde(default)] midi_filter:usize,#[serde(default)] midi_fixed_route:bool,#[serde(default="default_midi_route")] midi_route:[usize;16],#[serde(default)] mixer_docked:bool,#[serde(default)] piano_docked:bool,#[serde(default)] workspace_tab:usize,#[serde(default)] rack_docked:bool,#[serde(default)] rack_compact:bool,#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
+struct Workspace {#[serde(default)] russian:bool,#[serde(default)] theme:usize,#[serde(default)] midi_filter:usize,#[serde(default)] midi_fixed_route:bool,#[serde(default="default_midi_route")] midi_route:[usize;16],#[serde(default)] mixer_docked:bool,#[serde(default)] piano_docked:bool,#[serde(default)] workspace_tab:usize,#[serde(default)] rack_docked:bool,#[serde(default)] rack_compact:bool,#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] tempo_map:Vec<tempo_map::TempoPoint>,#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
-struct Studio {
+struct Studio {russian:bool,settings_open:bool,settings_tab:usize,mixer_selected:usize,
     theme:usize,
     tempo_map:Vec<tempo_map::TempoPoint>,
     ghost_notes:bool,scale_mode:usize,scale_root:usize,quant_grid:usize,
@@ -94,7 +94,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { russian:false,settings_open:false,settings_tab:2,mixer_selected:32,theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -239,43 +239,57 @@ impl Studio {
         if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if self.group_drag.as_ref().is_none_or(|(_,original,_)|*original==old){self.undo.push((self.pattern_id,ch,old));}if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
     }
     fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
-    fn mixer_ui(&mut self,ui:&mut egui::Ui){
-                ui.horizontal(|ui|{ui.label(egui::RichText::new("MIXER").strong());ui.checkbox(&mut self.mixer_docked,"Dock");if !self.mixer_docked{ui.checkbox(&mut self.mixer_pin,"Lock position");}ui.label("Master + 32 inserts");});ui.separator();
-                let bus=self.routing[self.selected];ui.horizontal(|ui|{ui.label(&self.names[self.selected]);ui.label("→");let mut next=bus;egui::ComboBox::from_id_salt("mixer_route_graph").selected_text(format!("Insert {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut next,i,format!("Insert {}",i+1));}});if next!=bus&&self.send(Command::Route(self.selected,next)){self.routing[self.selected]=next;}ui.label("→");ui.label(egui::RichText::new("MASTER").color(egui::Color32::GOLD));});
-                ui.horizontal_top(|ui|{
-                    self.mixer_strip_ui(ui,32);
-                    ui.separator();
-                    egui::ScrollArea::horizontal().id_salt("mixer_inserts").show(ui,|ui|{ui.horizontal_top(|ui|{for bus in 0..32{self.mixer_strip_ui(ui,bus);}});});
-                });
+    fn settings_window(&mut self,ctx:&egui::Context){
+        let mut open=self.settings_open;if !open{return;}let ru=self.russian;
+        egui::Window::new(tr(ru,"Settings","Настройки")).id(egui::Id::new("studio_settings")).open(&mut open).default_size([580.0,520.0]).show(ctx,|ui|{
+            ui.horizontal_wrapped(|ui|{for (i,(en,rs)) in [("MIDI","MIDI"),("Audio","Аудио"),("General","Общие"),("File","Файлы"),("Theme","Тема"),("About","О программе")].into_iter().enumerate(){ui.selectable_value(&mut self.settings_tab,i,tr(ru,en,rs));}});ui.separator();
+            egui::ScrollArea::vertical().show(ui,|ui|{match self.settings_tab{
+            0=>{ui.menu_button("MIDI input",|ui|{if let Ok(input)=midir::MidiInput::new("FL Rust Ports"){for (i,port) in input.ports().iter().enumerate(){if ui.button(input.port_name(port).unwrap_or_else(|_|format!("MIDI {}",i+1))).clicked(){self.connect_midi(i);}}}if ui.button("Disconnect").clicked(){self.disconnect_midi();}ui.add(egui::Slider::new(&mut self.midi_filter,0..=16).text("Channel (0 = all)"));ui.checkbox(&mut self.midi_record,"Record notes");ui.checkbox(&mut self.midi_clock_follow,"Follow external MIDI clock");ui.add(egui::Slider::new(&mut self.midi_latency_ms,0.0..=200.0).text("Recording offset (ms)"));ui.checkbox(&mut self.midi_fixed_route,"Route MIDI channels independently");if self.midi_fixed_route{for i in 0..16{ui.add(egui::Slider::new(&mut self.midi_route[i],0..=31).text(format!("MIDI {} → Rack (zero-based)",i+1)));}}if ui.button("Panic / disconnect").clicked(){self.disconnect_midi();}});
+},
+            1=>{ui.label(tr(ru,"Audio output uses the current system device.","Аудиовыход использует текущее системное устройство."));},
+            2=>{ui.heading(tr(ru,"Display","Экран"));if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text(tr(ru,"UI scale","Масштаб интерфейса"))).changed(){ctx.set_zoom_factor(self.zoom);}ui.checkbox(&mut self.low_performance,tr(ru,"Low performance mode","Режим слабого ПК"));ui.separator();ui.heading(tr(ru,"Language","Язык"));ui.radio_value(&mut self.russian,false,"English");ui.radio_value(&mut self.russian,true,"Русский");},
+            3=>{if ui.button(tr(ru,"Choose sample folder","Выбрать папку сэмплов")).clicked(){self.pick_folder();self.browser_cache.clear();}},
+            4=>{let old=self.theme;for (i,name) in ["Graphite","Midnight","Slate"].iter().enumerate(){ui.radio_value(&mut self.theme,i,*name);}if old!=self.theme{apply_workspace_theme(ctx,self.theme);}},
+            _=>{ui.heading("FL Rust Studio 0.5.0");ui.label(tr(ru,"Development preview","Версия в разработке"));}
+            }});
+        });self.settings_open=open;
     }
-    fn mixer_strip_ui(&mut self,ui:&mut egui::Ui,bus:usize){
-                            let mut strip=self.mixer[bus];let mut changed=false;
-                            ui.group(|ui|{ui.vertical(|ui|{
-                                ui.set_width(84.0);
-                                ui.label(egui::RichText::new(if bus==32{"Master".into()}else{format!("Insert {}",bus+1)}).strong().color(if bus==32{egui::Color32::GOLD}else if self.routing[self.selected]==bus{egui::Color32::LIGHT_GREEN}else{egui::Color32::LIGHT_GRAY}));
-                                ui.horizontal(|ui|{
-                                    let mut db=20.0*strip.gain.max(0.001).log10();
-                                    if mixer_fader(ui,&mut db){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
-                                    ui.vertical(|ui|{for label in ["+6","0","-12","-24","-48","-60"]{ui.small(label);}});
-                                    for k in 0..2 {
-                                        let peak=f32::from_bits(self.meter.buses[bus][k].load(Ordering::Relaxed));
-                                        let (r,_)=ui.allocate_exact_size(egui::vec2(10.0,150.0),egui::Sense::hover());
-                                        ui.painter().rect_filled(r,2.0,egui::Color32::from_gray(25));
-                                        let h=((20.0*peak.max(0.001).log10()+60.0)/60.0).clamp(0.0,1.0)*r.height();
-                                        for segment in 0..30 {let y=r.bottom()-(segment+1) as f32*5.0;if (segment+1) as f32*5.0<=h{ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(r.width(),4.0)),0.0,if segment>=28{egui::Color32::RED}else if segment>=23{egui::Color32::GOLD}else{egui::Color32::from_rgb(70,190,120)});}}
-                                    }
-                                });
-                                changed|=knob(ui,&mut strip.pan,-1.0,1.0,"Pan");
-                                changed|=ui.checkbox(&mut strip.mute,"Mute").changed();
-                                if bus!=32{changed|=ui.checkbox(&mut strip.solo,"Solo").changed();}
-                                if bus!=32{ui.small(format!("{} routed channels",self.routing.iter().enumerate().filter(|(ch,b)|self.active[*ch]&&**b==bus).count()));}ui.separator();ui.label(egui::RichText::new("EFFECT CHAIN").strong());ui.small("Equalizer");
+    fn mixer_ui(&mut self,ui:&mut egui::Ui){
+        let ru=self.russian;
+        ui.horizontal(|ui|{ui.label(tr(ru,"Mixer","Микшер"));ui.checkbox(&mut self.mixer_docked,tr(ru,"Dock","Закрепить"));ui.checkbox(&mut self.mixer_pin,tr(ru,"Lock","Фиксация"));});
+        ui.separator();
+        let height=ui.available_height().max(260.0);
+        ui.horizontal_top(|ui|{
+            let width=(ui.available_width()-190.0).max(100.0);
+            ui.allocate_ui_with_layout(egui::vec2(width,height),egui::Layout::left_to_right(egui::Align::Min),|ui|{
+                self.mixer_strip_ui(ui,32,height);
+                egui::ScrollArea::horizontal().id_salt("mixer_inserts").max_width((width-60.0).max(40.0)).show(ui,|ui|{ui.horizontal_top(|ui|{for bus in 0..32{self.mixer_strip_ui(ui,bus,height);}});});
+            });
+            ui.separator();
+            let bus=self.mixer_selected.min(32);let mut strip=self.mixer[bus];let mut changed=false;
+            ui.vertical(|ui|{ui.set_width(170.0);ui.heading(if bus==32{tr(ru,"Master","Мастер").to_owned()}else{format!("{} {}",tr(ru,"Insert","Канал"),bus+1)});
+            ui.separator();ui.label(egui::RichText::new("EFFECT CHAIN").strong());ui.small("Equalizer");
                                 changed|=ui.checkbox(&mut strip.eq_enabled,"Enabled").changed();
                                 for (i,name) in ["Low","Mid","High"].into_iter().enumerate(){changed|=ui.add(egui::DragValue::new(&mut strip.eq[i]).range(-12.0..=12.0).prefix(name).suffix(" dB").speed(0.1)).changed();}
                                 for slot in 0..8 {
                                     if ui.add(egui::Button::new(format!("{:02}  {:?}{}",slot+1,self.effects[bus][slot].kind,if self.effects[bus][slot].enabled{" •"}else{""})).fill(if self.effects[bus][slot].kind!=Kind::Empty && self.effects[bus][slot].enabled{egui::Color32::from_rgb(55,90,75)}else{egui::Color32::from_gray(40)})).clicked(){self.fx_editor=Some((bus,slot));}
                                 }
-                            });});
-                            if changed && self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
+            });
+            if changed&&self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
+        });
+    }
+    fn mixer_strip_ui(&mut self,ui:&mut egui::Ui,bus:usize,height:f32){
+        let mut strip=self.mixer[bus];let mut changed=false;let ru=self.russian;
+        ui.push_id(bus,|ui|{ui.vertical(|ui|{
+            ui.set_width(46.0);
+            if ui.selectable_label(self.mixer_selected==bus,if bus==32{"M".into()}else{format!("{}",bus+1)}).clicked(){self.mixer_selected=bus;}
+            ui.horizontal(|ui|{for k in 0..2{let peak=f32::from_bits(self.meter.buses[bus][k].load(Ordering::Relaxed));let (r,_)=ui.allocate_exact_size(egui::vec2(12.0,(height*0.34).clamp(70.0,300.0)),egui::Sense::hover());let p=ui.painter();p.rect_filled(r,2.0,egui::Color32::from_gray(20));let h=((20.0*peak.max(0.001).log10()+60.0)/60.0).clamp(0.0,1.0)*r.height();p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(),r.bottom()-h),r.right_bottom()),1.0,if peak>=1.0{egui::Color32::RED}else{egui::Color32::from_rgb(125,190,65)});}});
+            if ui.selectable_label(!strip.mute,"●").on_hover_text(tr(ru,"Mute","Отключить звук")).clicked(){strip.mute=!strip.mute;changed=true;}
+            changed|=knob(ui,&mut strip.pan,-1.0,1.0,tr(ru,"Pan","Пан"));
+            let mut db=20.0*strip.gain.max(0.001).log10();if mixer_fader(ui,&mut db,(height*0.40).clamp(90.0,340.0)){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
+            if bus!=32{changed|=ui.checkbox(&mut strip.solo,"S").changed();if ui.button("↗").on_hover_text(tr(ru,"Route selected instrument here","Направить выбранный инструмент сюда")).clicked()&&self.send(Command::Route(self.selected,bus)){self.routing[self.selected]=bus;}}
+        });});
+        if changed&&self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
     }
     
     fn piano_ui(&mut self,ui:&mut egui::Ui){
@@ -540,7 +554,7 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
-    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{theme:self.theme,midi_filter:self.midi_filter,midi_fixed_route:self.midi_fixed_route,midi_route:self.midi_route,mixer_docked:self.mixer_docked,piano_docked:self.piano_docked,workspace_tab:self.workspace_tab,rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
+    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{russian:self.russian,theme:self.theme,midi_filter:self.midi_filter,midi_fixed_route:self.midi_fixed_route,midi_route:self.midi_route,mixer_docked:self.mixer_docked,piano_docked:self.piano_docked,workspace_tab:self.workspace_tab,rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_midi();if self.midi_connection.is_some(){ctx.request_repaint_after(std::time::Duration::from_millis(8));}
         while let Ok(sample) = self.retired.pop() { drop(sample); }
@@ -564,7 +578,7 @@ impl eframe::App for Studio {
         }
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
+                ui.menu_button(tr(self.russian,"File","Файл"), |ui| {
                     if ui.button("Recover Project...").clicked(){if self.confirm_replace(){if let Some(path)=rfd::FileDialog::new().add_filter("FL Rust recovery",&["flrust","bak"]).pick_file(){self.recover(&path);}}ui.close_menu();}
                     if ui.button("New Project").clicked(){self.new_project();ui.close_menu();}
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
@@ -577,20 +591,16 @@ impl eframe::App for Studio {
                     if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
                     if ui.button("Exit").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
-                ui.menu_button("Edit", |ui| {
+                ui.menu_button(tr(self.russian,"Edit","Правка"), |ui| {
                     if ui.button("Undo (Ctrl+Z)").clicked(){self.history(false);}
                     if ui.button("Redo (Ctrl+Y)").clicked(){self.history(true);}
                     if ui.button("Clear selected pattern").clicked() {
                         for i in 0..self.steps { if self.send(Command::Step(self.selected,i,false)) { self.pattern[self.selected][i]=false; } }
                     }
                 });
-                ui.menu_button("View", |ui| { ui.checkbox(&mut self.browser,"Sample browser");ui.checkbox(&mut self.rack_open,"Channel Rack");ui.checkbox(&mut self.piano_open,"Piano Roll");ui.checkbox(&mut self.mixer_open,"Mixer");if ui.button("Dock all").clicked(){self.rack_docked=true;self.piano_docked=true;self.mixer_docked=true;self.rack_open=true;self.piano_open=true;self.mixer_open=true;}if ui.button("Float all").clicked(){self.rack_docked=false;self.piano_docked=false;self.mixer_docked=false;} });
-                ui.menu_button("Options", |ui| {
-                    ui.menu_button("MIDI input",|ui|{if let Ok(input)=midir::MidiInput::new("FL Rust Ports"){for (i,port) in input.ports().iter().enumerate(){if ui.button(input.port_name(port).unwrap_or_else(|_|format!("MIDI {}",i+1))).clicked(){self.connect_midi(i);}}}if ui.button("Disconnect").clicked(){self.disconnect_midi();}ui.add(egui::Slider::new(&mut self.midi_filter,0..=16).text("Channel (0 = all)"));ui.checkbox(&mut self.midi_record,"Record notes");ui.checkbox(&mut self.midi_clock_follow,"Follow external MIDI clock");ui.add(egui::Slider::new(&mut self.midi_latency_ms,0.0..=200.0).text("Recording offset (ms)"));ui.checkbox(&mut self.midi_fixed_route,"Route MIDI channels independently");if self.midi_fixed_route{for i in 0..16{ui.add(egui::Slider::new(&mut self.midi_route[i],0..=31).text(format!("MIDI {} → Rack (zero-based)",i+1)));}}if ui.button("Panic / disconnect").clicked(){self.disconnect_midi();}});
-                    ui.checkbox(&mut self.low_performance,"Low Performance");let previous=self.theme;egui::ComboBox::from_id_salt("workspace_theme").selected_text(["Graphite","Midnight","Slate"][self.theme]).show_ui(ui,|ui|{for (i,name) in ["Graphite","Midnight","Slate"].iter().enumerate(){ui.selectable_value(&mut self.theme,i,*name);}});if previous!=self.theme{apply_workspace_theme(ctx,self.theme);}
-                    if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
-                });
-                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.5.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button(tr(self.russian,"View","Вид"), |ui| { ui.checkbox(&mut self.browser,"Sample browser");ui.checkbox(&mut self.rack_open,"Channel Rack");ui.checkbox(&mut self.piano_open,"Piano Roll");ui.checkbox(&mut self.mixer_open,"Mixer");if ui.button("Dock all").clicked(){self.rack_docked=true;self.piano_docked=true;self.mixer_docked=true;self.rack_open=true;self.piano_open=true;self.mixer_open=true;}if ui.button("Float all").clicked(){self.rack_docked=false;self.piano_docked=false;self.mixer_docked=false;} });
+                ui.menu_button(tr(self.russian,"Options","Настройки"),|ui|{if ui.button(tr(self.russian,"Settings","Параметры")).clicked(){self.settings_open=true;ui.close_menu();}});
+                ui.menu_button(tr(self.russian,"Help","Справка"), |ui| { ui.label("FL Rust Studio 0.5.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
@@ -698,6 +708,7 @@ impl eframe::App for Studio {
             });}
             self.synth_open=synth_open;
 
+        self.settings_window(ctx);
         let mut mixer_open=self.mixer_open;
         if mixer_open&&!self.mixer_docked{egui::Window::new("Mixer").open(&mut mixer_open).movable(!self.mixer_pin).resizable(true).min_width(360.0).default_size([1050.0,480.0]).show(ctx,|ui|self.mixer_ui(ui));}
         self.mixer_open=mixer_open;
@@ -916,8 +927,8 @@ fn in_scale(key:u8,root:usize,mode:usize)->bool{let pitch=(key as usize+12-root%
 fn quantize_step(step:usize,length:usize,steps:usize,grid:usize)->usize{let grid=grid.max(1);((step+grid/2)/grid*grid).min(steps.saturating_sub(length))}
 #[cfg(test)]mod piano_tools_tests{use super::*;#[test]fn scales(){assert!(in_scale(60,0,1));assert!(!in_scale(61,0,1));assert!(in_scale(63,0,2));}#[test]fn quantize_bounds(){assert_eq!(quantize_step(7,2,16,4),8);assert_eq!(quantize_step(15,2,16,4),14);}}
 
-fn mixer_fader(ui:&mut egui::Ui,db:&mut f32)->bool {
- let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,150.0),egui::Sense::click_and_drag());let old=*db;
+fn mixer_fader(ui:&mut egui::Ui,db:&mut f32,height:f32)->bool {
+ let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,height),egui::Sense::click_and_drag());let old=*db;
  if response.double_clicked(){*db=0.0;}else if (response.clicked()||response.dragged())&&let Some(pos)=response.interact_pointer_pos(){*db=(-60.0+66.0*((r.bottom()-pos.y)/r.height()).clamp(0.0,1.0)).clamp(-60.0,6.0);}
  let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));response.on_hover_text(format!("{:.1} dB · double click to reset",*db));old!=*db
 }
@@ -931,3 +942,5 @@ fn step_pad(ui:&mut egui::Ui,active:bool,playing:bool,color:egui::Color32,compac
 fn apply_workspace_theme(ctx:&egui::Context,theme:usize){
  ui::apply_theme(ctx);if theme==0{return;}let mut style=(*ctx.style()).clone();let (panel,window,accent)=if theme==1{([20,24,34],[29,35,49],[89,125,190])}else{([39,43,48],[51,57,63],[100,150,130])};let color=|c:[u8;3]|egui::Color32::from_rgb(c[0],c[1],c[2]);style.visuals.panel_fill=color(panel);style.visuals.window_fill=color(window);style.visuals.selection.bg_fill=color(accent);style.visuals.widgets.active.bg_fill=color(accent);ctx.set_style(style);
 }
+
+fn tr<'a>(ru:bool,en:&'a str,rs:&'a str)->&'a str{if ru{rs}else{en}}
