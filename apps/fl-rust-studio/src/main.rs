@@ -429,12 +429,13 @@ impl eframe::App for Studio {
                 ui.label("Click to place selected pattern; right-click to remove; drag to move.");
                 ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
                 egui::ScrollArea::both().show(ui,|ui|{
-                    let w=self.timeline_zoom;let h=(ui.available_height()/8.0).max(36.0);
-                    ui.horizontal(|ui|{ui.add_space(80.0);for bar in 0..16{ui.allocate_ui_with_layout(egui::vec2(16.0*w,18.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.monospace(format!("{}",bar+1));});}});
-                    let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,8.0*h),egui::Sense::click_and_drag());
+                    let w=self.timeline_zoom;let h=40.0;
+                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,18.0),egui::Sense::hover());for bar in 0..16{ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,128.0*h),egui::Sense::click_and_drag());
                     let p=ui.painter();
-                    for t in 0..8 {
+                    for t in 0..128 {
                         let y=r.top()+t as f32*h;
+                        if y+h<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
                         p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
                         for bar in 0..16 {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_gray(if bar%2==0{35}else{42}));}
                     }
@@ -443,25 +444,26 @@ impl eframe::App for Studio {
                         let len=if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps};
                         let rect=egui::Rect::from_min_size(egui::pos2(r.left()+80.0+c.start as f32*w,r.top()+c.track as f32*h),egui::vec2(len as f32*w-2.0,h-3.0));
                         p.rect_filled(rect,3.0,egui::Color32::from_rgb(153,64,87));
-                        p.text(rect.left_center()+egui::vec2(4.0,0.0),egui::Align2::LEFT_CENTER,&self.pattern_names[c.pattern],egui::FontId::proportional(12.0),egui::Color32::WHITE);
+                        p.text(rect.left_top()+egui::vec2(4.0,8.0),egui::Align2::LEFT_CENTER,&self.pattern_names[c.pattern],egui::FontId::proportional(12.0),egui::Color32::WHITE);
+                        for ch in 0..32 {let notes=if c.pattern==self.pattern_id{self.notes[ch].iter().copied().map(Some).collect::<Vec<_>>()}else{self.bank[c.pattern].notes[ch].to_vec()};for n in notes.into_iter().flatten(){let x=rect.left()+n.step as f32*w;let y=rect.bottom()-4.0-(n.key%24) as f32*0.7;p.line_segment([egui::pos2(x,y),egui::pos2((x+n.length as f32*w).min(rect.right()),y)],egui::Stroke::new(1.0,egui::Color32::LIGHT_GREEN));}}
                     }
                     if self.song {let step=self.meter.step.load(Ordering::Relaxed);if step>0{let x=r.left()+80.0+(step-1) as f32*w;p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(2.0,egui::Color32::GOLD));}}
                     if let Some(pos)=response.interact_pointer_pos(){
-                        let locate=|pos:egui::Pos2|{(((pos.x-r.left()-80.0)/w).floor().clamp(0.0,255.0) as usize,((pos.y-r.top())/h).floor().clamp(0.0,7.0) as usize)};
+                        let locate=|pos:egui::Pos2|{(((pos.x-r.left()-80.0)/w).floor().clamp(0.0,255.0) as usize,((pos.y-r.top())/h).floor().clamp(0.0,127.0) as usize)};
                         let (step,track)=locate(pos);
                         let hit=|step:usize,track:usize|self.clips.iter().rposition(|c|c.track==track && step>=c.start && step<c.start+if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps});
                         let mut clips=self.clips.clone();
                         if pos.x>=r.left()+80.0 && response.secondary_clicked(){if let Some(i)=hit(step,track){clips.remove(i);self.commit_clips(clips.clone());}}
                         else if pos.x>=r.left()+80.0 && response.clicked() && clips.len()<128 && hit(step,track).is_none(){clips.push(Clip{pattern:self.pattern_id,start:step/4*4,track});self.commit_clips(clips.clone());}
                         else if response.drag_started(){let (s,t)=locate(pos-response.drag_delta());if let Some(i)=hit(s,t){self.clip_drag=Some((i,clips[i]));}}
-                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let dx=(response.drag_delta().x/w/4.0).round() as i32*4;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,252) as usize;clips[i].track=(c.track as i32+dy).clamp(0,7) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
+                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let dx=(response.drag_delta().x/w/4.0).round() as i32*4;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,252) as usize;clips[i].track=(c.track as i32+dy).clamp(0,127) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
                     }
                     if response.drag_stopped(){self.clip_drag=None;}
                 });
             });
         let mut open=self.piano_open;
         if open {
-            egui::Window::new("Piano Roll").open(&mut open).default_size([900.0,480.0]).show(ctx,|ui|{
+            egui::Window::new("Piano Roll").open(&mut open).default_size([1100.0,680.0]).show(ctx,|ui|{
                 let ch=self.selected;
                 ui.label(format!("Channel: {}",self.names[ch]));
                 if let Some((c,i))=self.note_selected {
@@ -479,10 +481,10 @@ impl eframe::App for Studio {
                     let cell=egui::vec2(24.0*self.piano_zoom,20.0);
                     let (ruler,_)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,20.0),egui::Sense::hover());
                     for step in (0..self.steps).step_by(4){ui.painter().text(egui::pos2(ruler.left()+64.0+step as f32*cell.x,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}.{}",step/16+1,step%16/4+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
-                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,36.0*cell.y),egui::Sense::click_and_drag());
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,88.0*cell.y),egui::Sense::click_and_drag());
                     let p=ui.painter();
-                    for row in 0..36 {
-                        let key=83-row as u8;
+                    for row in 0..88 {
+                        let key=108-row as u8;
                         let y=r.top()+row as f32*cell.y;
                         let black=[1,3,6,8,10].contains(&(key%12));
                         let color=if black {egui::Color32::from_gray(45)} else {egui::Color32::from_gray(205)};
@@ -494,8 +496,8 @@ impl eframe::App for Studio {
                         }
                     }
                     for n in &self.notes[ch] {
-                        if !(48..=83).contains(&n.key) || n.step>=self.steps {continue;}
-                        let pos=egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(83-n.key) as f32*cell.y);
+                        if !(21..=108).contains(&n.key) || n.step>=self.steps {continue;}
+                        let pos=egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(108-n.key) as f32*cell.y);
                         p.rect_filled(egui::Rect::from_min_size(pos,egui::vec2(n.length.min(self.steps-n.step) as f32*cell.x-1.0,cell.y-2.0)),2.0,egui::Color32::from_rgb(50,(90.0+130.0*n.velocity) as u8,130));
                     }
                     let current=self.meter.step.load(Ordering::Relaxed);
@@ -505,12 +507,12 @@ impl eframe::App for Studio {
                     }
                     if let Some(pos)=response.interact_pointer_pos() {
                         if pos.x<r.left()+64.0 && r.contains(pos) && response.clicked(){
-                            let key=83-((pos.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                            let key=108-((pos.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                             self.send(Command::Audition(ch,key,self.note_velocity));
                         }
                         if pos.x>=r.left()+64.0 && r.contains(pos) {
                             let step=((pos.x-r.left()-64.0)/cell.x) as usize;
-                            let key=83-((pos.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                            let key=108-((pos.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                             let hit=self.notes[ch].iter().rposition(|n|n.key==key && step>=n.step && step<n.step+n.length);
                             if response.secondary_clicked() || (self.piano_tool==3 && (response.clicked()||response.dragged())) {
                                 let mut notes=self.notes[ch].clone(); if let Some(i)=hit{notes.remove(i);self.commit_notes(ch,notes);} self.note_selected=None;
@@ -523,7 +525,7 @@ impl eframe::App for Studio {
                             if response.drag_started() && (self.piano_tool==0||self.piano_tool==2){
                                 let origin=pos-response.drag_delta();
                                 let start_step=((origin.x-r.left()-64.0)/cell.x).floor().max(0.0) as usize;
-                                let start_key=83-((origin.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                                let start_key=108-((origin.y-r.top())/cell.y).floor().clamp(0.0,87.0) as u8;
                                 if let Some(i)=self.notes[ch].iter().rposition(|n|n.key==start_key && start_step>=n.step && start_step<n.step+n.length){
                                     let n=self.notes[ch][i];let edge=r.left()+64.0+(n.step+n.length) as f32*cell.x;
                                     self.note_drag=Some((ch,i,n,edge-origin.x<6.0));self.note_selected=Some((ch,i));
@@ -537,7 +539,7 @@ impl eframe::App for Studio {
                                         let mut notes=self.notes[ch].clone();
                                         let mut next=n;
                                         if resize {next.length=(n.length as i32+dx).clamp(1,(self.steps-n.step).max(1) as i32) as usize;}
-                                        else {next.step=(n.step as i32+dx).clamp(0,self.steps.saturating_sub(n.length) as i32) as usize;next.key=(n.key as i32-dy).clamp(48,83) as u8;}
+                                        else {next.step=(n.step as i32+dx).clamp(0,self.steps.saturating_sub(n.length) as i32) as usize;next.key=(n.key as i32-dy).clamp(21,108) as u8;}
                                         if next!=notes[i]{notes[i]=next;self.commit_notes(ch,notes);}
                                     }
                                 }
