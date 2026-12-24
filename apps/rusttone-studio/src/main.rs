@@ -1,9 +1,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
-use cherry_audio::synth::{Synth,Wave,Filter};
-use cherry_audio::effects::{Fx,Kind};
-use cherry_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
+use fl_rust_audio::synth::{Synth,Wave,Filter};
+use fl_rust_audio::effects::{Fx,Kind};
+use fl_rust_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
@@ -18,7 +18,7 @@ enum Command {
     Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
-    eframe::run_native("CL Studio 0.2.0", eframe::NativeOptions {
+    eframe::run_native("FL Rust Studio 0.2.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
@@ -145,7 +145,7 @@ impl eframe::App for Studio {
                 ui.menu_button("Options", |ui| {
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
-                ui.menu_button("Help", |ui| { ui.label("CL Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
@@ -155,7 +155,7 @@ impl eframe::App for Studio {
                 for song in [false,true] {
                     if ui.selectable_label(self.song==song,if song {"Song"}else{"Pattern"}).clicked() && self.save_pattern() && self.send(Command::Song(song)){self.song=song;}
                 }
-                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;} if ui.button("CL Synth").clicked(){self.synth_open=true;}
+                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;} if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}
                 if ui.button("■ Stop").clicked() { self.send(Command::Stop); }
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
@@ -170,7 +170,7 @@ impl eframe::App for Studio {
             egui::SidePanel::left("browser").default_width(240.0).resizable(true).show(ctx, |ui| {
                 ui.label(egui::RichText::new("Browser").strong());
                 ui.collapsing("Current project",|ui|{ui.label(format!("{} patterns",self.bank.len()));ui.label(format!("{} channels",self.active.iter().filter(|v|**v).count()));});
-                ui.collapsing("Instruments",|ui|{if ui.button("CL Synth").clicked(){self.synth_open=true;}});
+                ui.collapsing("Instruments",|ui|{if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}});
                 ui.separator();
                 if ui.button("Open folder").clicked() { self.pick_folder(); }
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
@@ -265,7 +265,7 @@ impl eframe::App for Studio {
                 egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
                 if bus!=self.routing[ch] && self.send(Command::Route(ch,bus)){self.routing[ch]=bus;}
             });
-            if ui.button("Open CL Synth").clicked(){self.synth_open=true;}
+            if ui.button("Open FL Rust Synth").clicked(){self.synth_open=true;}
             ui.separator();
             ui.heading("Sampler envelope");
             let ch=self.selected;
@@ -318,11 +318,11 @@ impl eframe::App for Studio {
         });});}
         self.rack_open=rack_open;
             let mut synth_open=self.synth_open;
-            if synth_open {egui::Window::new("CL Synth").open(&mut synth_open).default_width(500.0).show(ctx,|ui|{
+            if synth_open {egui::Window::new("FL Rust Synth").open(&mut synth_open).default_width(500.0).show(ctx,|ui|{
             let ch=self.selected;
             let old=self.synths[ch];let mut enabled=old.is_some();let mut synth=old.unwrap_or_default();
             ui.horizontal(|ui|{
-                ui.checkbox(&mut enabled,"Use CL Synth");
+                ui.checkbox(&mut enabled,"Use FL Rust Synth");
                 if enabled{
                     for (i,name) in ["Init","Lead","Pad","Bass"].iter().enumerate(){if ui.button(*name).clicked(){synth=Synth::preset(i);}}
                     if ui.button("Audition").clicked(){self.send(Command::Audition(ch,60,0.8));}
