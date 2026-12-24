@@ -1,9 +1,9 @@
 //! FL Rust Synth: bounded, allocation-free oscillator voice.
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 pub enum Wave { Sine, Triangle, Saw, Square }
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 pub enum Filter { Off, LowPass, HighPass, BandPass }
-#[derive(Clone,Copy,Debug,PartialEq)]
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Synth {
  pub width:f32,pub lfo_filter:f32,pub lfo_amp:f32,pub glide:f32,pub filter:Filter,pub cutoff:f32,pub resonance:f32,pub tune:[f32;2],pub gain:[f32;2],
  pub waves:[Wave;2], pub mix:f32, pub noise:f32, pub attack:f32,pub decay:f32,pub sustain:f32,pub release:f32,
