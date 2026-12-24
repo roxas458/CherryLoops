@@ -76,7 +76,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -162,7 +162,7 @@ impl Engine {
         self.patterns[id]=p;true
     }
     pub fn set_arrangement(&mut self,clips:[Option<Clip>;128])->bool{
-        if clips.iter().flatten().any(|c|c.pattern>=16 || c.start>=4096 || c.track>=8){return false;}
+        if clips.iter().flatten().any(|c|c.pattern>=self.patterns.len() || c.start>=4096 || c.track>=128){return false;}
         self.arrangement=clips;true
     }
     pub fn set_song(&mut self,song:bool){self.stop();self.song=song;self.last_song_step=None;}
