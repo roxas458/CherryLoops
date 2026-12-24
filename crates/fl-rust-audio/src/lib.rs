@@ -148,6 +148,8 @@ impl Engine {
         let (levels,count)=dsp_levels(&masks,&order);self.dsp_levels=levels;self.dsp_level_count=count;if gain==0.0{self.smooth_sends[from][to]=0.0;}self.sends[from][to]=gain;self.send_masks=masks;self.send_order=order;true
     }
     pub fn dsp_task_levels(&self)->&[u32]{&self.dsp_levels[..self.dsp_level_count]}
+    /// Number of independent inserts in the widest dependency layer.
+    pub fn dsp_parallel_width(&self)->usize{self.dsp_task_levels().iter().map(|m|m.count_ones() as usize).max().unwrap_or(0)}
     pub fn send_gain(&self,from:usize,to:usize)->Option<f32>{self.sends.get(from).and_then(|row|row.get(to)).copied()}
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
     pub fn set_mixer_batch(&mut self,batch:[Option<MixerStrip>;33])->bool{
@@ -444,3 +446,38 @@ mod preview_tests {
 /// Independent nodes at each dependency depth, using fixed-size storage.
 fn dsp_levels(masks:&[u32;32],order:&[usize;32])->([u32;32],usize){let mut depth=[0usize;32];let mut levels=[0u32;32];let mut count=0;for &i in order{let d=depth[i];levels[d]|=1u32<<i;count=count.max(d+1);let mut bits=masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;depth[j]=depth[j].max(d+1);}}(levels,count)}
 #[cfg(test)]mod task_graph_tests{use super::*;#[test]fn dependency_layers_are_independent(){let mut e=Engine::new(48000,120.0);assert!(e.set_send(0,2,0.5));assert!(e.set_send(1,2,0.5));assert!(e.set_send(2,3,0.5));let l=e.dsp_task_levels();assert_eq!(l.len(),3);assert_eq!(l[0]&3,3);assert_eq!(l[1],1<<2);assert_eq!(l[2],1<<3);assert!(!e.set_send(3,0,1.0));assert_eq!(e.dsp_task_levels().len(),3);}}
+
+/// Mix equally sized interleaved buffers. No allocation or CPU detection in the kernel.
+#[derive(Clone,Copy)]
+pub struct BlockMixer { avx:bool }
+impl BlockMixer {
+    pub fn new()->Self {
+        #[cfg(any(target_arch="x86",target_arch="x86_64"))]
+        {Self{avx:std::is_x86_feature_detected!("avx")}}
+        #[cfg(not(any(target_arch="x86",target_arch="x86_64")))]
+        {Self{avx:false}}
+    }
+    pub fn mix(&self,dst:&mut [f32],src:&[f32],gain:f32)->bool{
+        if dst.len()!=src.len(){return false;}
+        #[cfg(any(target_arch="x86",target_arch="x86_64"))]
+        if self.avx {unsafe{mix_avx(dst,src,gain);}return true;}
+        for (d,s) in dst.iter_mut().zip(src){*d+=*s*gain;}true
+    }
+}
+#[cfg(any(target_arch="x86",target_arch="x86_64"))]
+#[target_feature(enable="avx")]
+unsafe fn mix_avx(dst:&mut [f32],src:&[f32],gain:f32){
+    #[cfg(target_arch="x86")]use std::arch::x86::*;
+    #[cfg(target_arch="x86_64")]use std::arch::x86_64::*;
+    let n=dst.len()/8*8;
+    unsafe {
+        let g=_mm256_set1_ps(gain);
+        for i in (0..n).step_by(8){
+            let d=_mm256_loadu_ps(dst.as_ptr().add(i));
+            let s=_mm256_loadu_ps(src.as_ptr().add(i));
+            _mm256_storeu_ps(dst.as_mut_ptr().add(i),_mm256_add_ps(d,_mm256_mul_ps(s,g)));
+        }
+    }
+    for i in n..dst.len(){dst[i]+=src[i]*gain;}
+}
+#[cfg(test)]mod block_mixer_tests{use super::*;#[test]fn scalar_and_detected_kernel_match(){for n in [0,1,7,8,9,127,256]{let src:Vec<f32>=(0..n).map(|i|i as f32*0.03125).collect();let mut a=vec![0.25;n];let mut b=a.clone();assert!(BlockMixer{avx:false}.mix(&mut a,&src,0.5));assert!(BlockMixer::new().mix(&mut b,&src,0.5));assert_eq!(a,b);}}#[test]fn invalid_length_preserves_destination(){let mut d=[1.0;3];assert!(!BlockMixer::new().mix(&mut d,&[2.0;2],1.0));assert_eq!(d,[1.0;3]);}}
