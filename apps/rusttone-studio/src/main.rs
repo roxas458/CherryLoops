@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
-use rusttone_audio::{Engine, sampler::Sample};
+use rusttone_audio::{Engine, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
@@ -9,7 +9,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32 }
 enum Command {
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
-    Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
+    Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
     eframe::run_native("RustTone Studio 0.2.0", eframe::NativeOptions {
@@ -27,6 +27,7 @@ fn main() -> eframe::Result {
     }))
 }
 struct Studio {
+    settings: [SamplerSettings;32],
     waves: [Vec<f32>;32],
     info: [(usize,u32);32], pitch: [f32;32], search: String,
     folder: Option<std::path::PathBuf>,
@@ -54,7 +55,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -149,7 +150,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
@@ -192,6 +193,30 @@ impl eframe::App for Studio {
             });
             ui.separator();
             ui.label("Click a channel name to load a WAV file.");
+            ui.heading("Sampler envelope");
+            let ch=self.selected;
+            let mut cfg=self.settings[ch];
+            let mut changed=false;
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::Slider::new(&mut cfg.attack,0.0..=5.0).text("Attack s")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.decay,0.0..=5.0).text("Decay s")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.sustain,0.0..=1.0).text("Sustain")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.release,0.0..=5.0).text("Release s")).changed();
+            });
+            let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),90.0),egui::Sense::hover());
+            let total=cfg.attack+cfg.decay+cfg.release+1.0;
+            let x=|t:f32|r.left()+r.width()*t/total;
+            let y=|v:f32|r.bottom()-v*r.height();
+            let pts=vec![egui::pos2(x(0.0),y(0.0)),egui::pos2(x(cfg.attack),y(1.0)),egui::pos2(x(cfg.attack+cfg.decay),y(cfg.sustain)),egui::pos2(x(total-cfg.release),y(cfg.sustain)),egui::pos2(x(total),y(0.0))];
+            ui.painter().rect_filled(r,4.0,egui::Color32::from_gray(25));
+            ui.painter().add(egui::Shape::line(pts,egui::Stroke::new(2.0,egui::Color32::from_rgb(90,190,160))));
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::Slider::new(&mut cfg.start,0.0..=(cfg.end-0.001).max(0.0)).text("Start")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.end,(cfg.start+0.001).min(1.0)..=1.0).text("End")).changed();
+                changed |= ui.checkbox(&mut cfg.reverse,"Reverse").changed();
+                changed |= ui.checkbox(&mut cfg.looping,"Loop sample").changed();
+            });
+            if changed && cfg.valid() && self.send(Command::Sampler(ch,cfg)) { self.settings[ch]=cfg; }
             ui.heading("Sample waveform");
             let ch=self.selected;
             let (frames,rate)=self.info[ch];
@@ -238,7 +263,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
-                Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
+                Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
