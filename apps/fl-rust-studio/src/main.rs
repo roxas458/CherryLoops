@@ -240,9 +240,13 @@ impl Studio {
     fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
     fn mixer_ui(&mut self,ui:&mut egui::Ui){
                 ui.horizontal(|ui|{ui.label(egui::RichText::new("MIXER").strong());ui.checkbox(&mut self.mixer_docked,"Dock");if !self.mixer_docked{ui.checkbox(&mut self.mixer_pin,"Lock position");}ui.label("Master + 32 inserts");});ui.separator();
-                egui::ScrollArea::horizontal().show(ui,|ui|{
-                    ui.horizontal_top(|ui|{
-                        for bus in std::iter::once(32).chain(0..32){
+                ui.horizontal_top(|ui|{
+                    self.mixer_strip_ui(ui,32);
+                    ui.separator();
+                    egui::ScrollArea::horizontal().id_salt("mixer_inserts").show(ui,|ui|{ui.horizontal_top(|ui|{for bus in 0..32{self.mixer_strip_ui(ui,bus);}});});
+                });
+    }
+    fn mixer_strip_ui(&mut self,ui:&mut egui::Ui,bus:usize){
                             let mut strip=self.mixer[bus];let mut changed=false;
                             ui.group(|ui|{ui.vertical(|ui|{
                                 ui.set_width(84.0);
@@ -270,11 +274,8 @@ impl Studio {
                                 }
                             });});
                             if changed && self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
-                        }
-                    });
-                });
-
     }
+    
     fn piano_ui(&mut self,ui:&mut egui::Ui){
 
                 ui.horizontal(|ui|{ui.checkbox(&mut self.piano_docked,"Dock");if ui.button(if self.piano_max{"Restore window"}else{"Maximize"}).clicked(){self.piano_max=!self.piano_max;}if ui.button("Reset zoom").clicked(){self.piano_zoom=1.0;}});
@@ -317,7 +318,8 @@ impl Studio {
                     let grid_clip=egui::Rect::from_min_max(egui::pos2(r.left()+64.0,r.top()),r.max).intersect(ui.clip_rect());
                     let grid_p=ui.painter().with_clip_rect(grid_clip);
                     let p=ui.painter();
-                    for row in 0..88 {
+                    let first=((ui.clip_rect().top()-r.top())/cell.y).floor().clamp(0.0,87.0) as usize;let last=((ui.clip_rect().bottom()-r.top())/cell.y).ceil().clamp(0.0,87.0) as usize;
+                    for row in first..=last {
                         let key=108-row as u8;
                         let y=r.top()+row as f32*cell.y;
                         if y+cell.y<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
@@ -460,7 +462,7 @@ impl Studio {
                     for step in 0..self.steps {
                         let active=self.pattern[ch][step];
                         let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(205,121,77) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(65,76,80) };
-                        if ui.add(egui::Button::new("").fill(color).min_size(egui::vec2(if self.rack_compact{13.0}else{20.0},if self.rack_compact{18.0}else{23.0}))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
+                        if step_pad(ui,active,current==step as u32+1,color,self.rack_compact).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
                     }
                     let mut gain=self.gain[ch];
                     if knob(ui,&mut gain,0.0,1.0,"Vol") && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
@@ -776,7 +778,7 @@ impl eframe::App for Studio {
             window.show(ctx,|ui|{self.piano_ui(ui);});
         }
         self.piano_open=open;
-        ctx.request_repaint_after(std::time::Duration::from_millis(if self.low_performance{if self.meter.step.load(Ordering::Relaxed)==0{500}else{150}}else if self.meter.step.load(Ordering::Relaxed)==0{100}else{33}));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if self.low_performance{if self.meter.step.load(Ordering::Relaxed)==0{500}else{150}}else if self.meter.step.load(Ordering::Relaxed)==0{250}else{33}));
     }
 }
 fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
@@ -882,7 +884,7 @@ type BrowserCache=std::collections::HashMap<std::path::PathBuf,std::sync::Arc<Ve
 fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>,preview:&mut Option<std::path::PathBuf>,cache:&mut BrowserCache){
  if depth>16{return;}
  if !cache.contains_key(root){
- if cache.len()>=128{cache.clear();}
+ if cache.len()>=128{if let Some(key)=cache.keys().next().cloned(){cache.remove(&key);}}
  let Ok(entries)=std::fs::read_dir(root) else {ui.weak("Folder unavailable");return;};
  let mut rows:Vec<_>=entries.filter_map(Result::ok).filter_map(|e|{let kind=e.file_type().ok()?;let path=e.path();if !kind.is_dir()&&!(kind.is_file()&&path.extension().is_some_and(|x|x.eq_ignore_ascii_case("wav"))){return None;}let name=e.file_name().to_string_lossy().into_owned();let lower=name.to_lowercase();Some((path,name,lower,kind.is_dir()))}).take(2000).collect();
  rows.sort_by(|a,b|(!a.3,&a.2).cmp(&(!b.3,&b.2)));cache.insert(root.to_owned(),std::sync::Arc::new(rows));
@@ -916,4 +918,10 @@ fn mixer_fader(ui:&mut egui::Ui,db:&mut f32)->bool {
  let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,150.0),egui::Sense::click_and_drag());let old=*db;
  if response.double_clicked(){*db=0.0;}else if (response.clicked()||response.dragged())&&let Some(pos)=response.interact_pointer_pos(){*db=(-60.0+66.0*((r.bottom()-pos.y)/r.height()).clamp(0.0,1.0)).clamp(-60.0,6.0);}
  let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));response.on_hover_text(format!("{:.1} dB · double click to reset",*db));old!=*db
+}
+
+fn step_pad(ui:&mut egui::Ui,active:bool,playing:bool,color:egui::Color32,compact:bool)->egui::Response{
+ let (r,response)=ui.allocate_exact_size(egui::vec2(if compact{13.0}else{20.0},if compact{18.0}else{23.0}),egui::Sense::click());
+ if ui.is_rect_visible(r){let p=ui.painter();p.rect_filled(r,3.0,color);p.rect_filled(egui::Rect::from_min_size(r.min+egui::vec2(2.0,2.0),egui::vec2(r.width()-4.0,3.0)),1.0,if active||playing{egui::Color32::GOLD}else{egui::Color32::from_gray(100)});if response.hovered(){p.rect_stroke(r,3.0,egui::Stroke::new(1.0,egui::Color32::LIGHT_GRAY),egui::StrokeKind::Inside);}}
+ response
 }
