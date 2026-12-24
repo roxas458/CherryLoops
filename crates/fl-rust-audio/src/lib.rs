@@ -147,6 +147,10 @@ impl Engine {
     }
     pub fn send_gain(&self,from:usize,to:usize)->Option<f32>{self.sends.get(from).and_then(|row|row.get(to)).copied()}
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
+    pub fn set_mixer_batch(&mut self,batch:[Option<MixerStrip>;33])->bool{
+        if batch.iter().flatten().any(|s| !(0.0..=2.0).contains(&s.gain)||!(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v))){return false;}
+        for (i,s) in batch.into_iter().enumerate(){if let Some(s)=s{self.set_mixer(i,s);}}true
+    }
     pub fn set_mixer(&mut self,bus:usize,s:MixerStrip)->bool{
         if bus>=33 || !(0.0..=2.0).contains(&s.gain)|| !(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v)){return false;}
         self.eq_gain[bus]=s.eq.map(|db|10_f32.powf(db/20.0));self.mixer[bus]=s;true
@@ -421,3 +425,5 @@ mod preview_tests {
 #[cfg(test)] mod pre_send_tests{use super::*;#[test]fn pre_send_survives_zero_fader(){let mut e=Engine::new(48000,120.0);e.stop();e.route(0,7);e.set_sample(0,Sample{frames:vec![[1.0;2];8],rate:48000});e.set_mixer(7,MixerStrip{gain:0.0,..Default::default()});assert!(e.set_send(7,2,0.5));assert!(e.set_send_pre(7,2,true));e.preview(0);assert!((e.next_frame()[0]-0.075).abs()<1e-6);}}
 
 #[cfg(test)] mod dsp_cache_tests{use super::*;#[test]fn cached_eq_updates(){let mut e=Engine::new(48000,120.0);assert!(e.set_mixer(2,MixerStrip{eq:[6.0,0.0,-6.0],eq_enabled:true,..Default::default()}));assert!((e.eq_gain[2][0]-10.0_f32.powf(0.3)).abs()<1e-6);assert_eq!(e.process_bus_pair(3,[0.0;2]),([0.0;2],[0.0;2]));}}
+
+#[cfg(test)]mod transaction_validation_tests{use super::*;#[test]fn invalid_batch_changes_nothing(){let mut e=Engine::new(48000,120.0);let mut b=[None;33];b[0]=Some(MixerStrip{gain:0.5,..Default::default()});b[1]=Some(MixerStrip{gain:f32::NAN,..Default::default()});assert!(!e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,1.0);b[1]=Some(MixerStrip{gain:0.25,..Default::default()});assert!(e.set_mixer_batch(b));assert_eq!(e.mixer[0].gain,0.5);assert_eq!(e.mixer[1].gain,0.25);}}
