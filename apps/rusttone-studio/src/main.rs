@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
+use cherry_audio::synth::{Synth,Wave};
 use cherry_audio::effects::{Fx,Kind};
 use cherry_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
@@ -9,6 +10,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
 impl Default for Meter {fn default()->Self{Self{step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
+    Synth(usize,Option<Synth>),
     Effect(usize,usize,Fx),
     Route(usize,usize), Mixer(usize,MixerStrip),
     Store(usize,Box<Pattern>), SelectPattern(usize), Arrangement([Option<Clip>;128]), Song(bool),
@@ -31,6 +33,7 @@ fn main() -> eframe::Result {
     }))
 }
 struct Studio {
+    synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
     playlist:bool, song:bool, bank:Vec<Pattern>, pattern_names:Vec<String>, pattern_id:usize, clips:Vec<Clip>, timeline_zoom:f32, clip_drag:Option<(usize,Clip)>,
@@ -63,7 +66,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:false,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:false,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -199,7 +202,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
@@ -247,6 +250,35 @@ impl eframe::App for Studio {
                 egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
                 if bus!=self.routing[ch] && self.send(Command::Route(ch,bus)){self.routing[ch]=bus;}
             });
+            ui.heading("CL Synth");
+            let ch=self.selected;
+            let old=self.synths[ch];let mut enabled=old.is_some();let mut synth=old.unwrap_or_default();
+            ui.horizontal(|ui|{
+                ui.checkbox(&mut enabled,"Use CL Synth");
+                if enabled{
+                    for (i,name) in ["Init","Lead","Pad","Bass"].iter().enumerate(){if ui.button(*name).clicked(){synth=Synth::preset(i);}}
+                    if ui.button("Audition").clicked(){self.send(Command::Audition(ch,60,0.8));}
+                }
+            });
+            if enabled{
+                ui.horizontal_wrapped(|ui|{
+                    for i in 0..2{egui::ComboBox::from_id_salt(("osc",i)).selected_text(format!("OSC {}: {:?}",i+1,synth.waves[i])).show_ui(ui,|ui|{for w in [Wave::Sine,Wave::Triangle,Wave::Saw,Wave::Square]{ui.selectable_value(&mut synth.waves[i],w,format!("{:?}",w));}});}
+                    ui.add(egui::Slider::new(&mut synth.mix,0.0..=1.0).text("OSC mix"));
+                    ui.add(egui::Slider::new(&mut synth.noise,0.0..=1.0).text("Noise"));
+                });
+                ui.horizontal_wrapped(|ui|{
+                    ui.add(egui::Slider::new(&mut synth.attack,0.0..=5.0).text("Attack"));
+                    ui.add(egui::Slider::new(&mut synth.decay,0.0..=5.0).text("Decay"));
+                    ui.add(egui::Slider::new(&mut synth.sustain,0.0..=1.0).text("Sustain"));
+                    ui.add(egui::Slider::new(&mut synth.release,0.0..=5.0).text("Release"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_hz,0.1..=20.0).text("LFO Hz"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_depth,0.0..=1.0).text("Vibrato"));
+                    ui.checkbox(&mut synth.unison,"Unison");
+                    ui.add(egui::Slider::new(&mut synth.detune,0.0..=50.0).text("Detune cents"));
+                });
+            }
+            let next=if enabled{Some(synth)}else{None};
+            if next!=old && self.send(Command::Synth(ch,next)){self.synths[ch]=next;}
             ui.heading("Sampler envelope");
             let ch=self.selected;
             let mut cfg=self.settings[ch];
@@ -496,7 +528,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             if retired.is_full() { break; }
             let Ok(cmd)=rx.pop() else { break; };
             match cmd {
-                Command::Effect(b,s,f)=>{engine.set_fx(b,s,f);}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
+                Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f)=>{engine.set_fx(b,s,f);}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
