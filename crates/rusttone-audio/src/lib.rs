@@ -24,7 +24,16 @@ impl SamplerSettings {
 pub struct PianoNote { pub key:u8, pub step:usize, pub length:usize, pub velocity:f32 }
 #[derive(Clone,Copy)]
 struct NoteVoice { ch:usize,key:u8,phase:f64,pos:f64,age:f64,velocity:f32,remaining:f64,release:Option<(f64,f32)> }
+#[derive(Clone,Copy)]
+pub struct Pattern {pub steps:usize,pub triggers:[[bool;64];32],pub notes:[[Option<PianoNote>;128];32]}
+impl Default for Pattern {fn default()->Self{Self{steps:16,triggers:[[false;64];32],notes:[[None;128];32]}}}
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
 pub struct Engine {
+    arrangement: [Option<Clip>;128],
+    patterns: Box<[Pattern]>,
+    song:bool,
+    last_song_step:Option<usize>,
     notes: [[Option<PianoNote>;128];32],
     poly: [Option<NoteVoice>;64],
     sample_rate: f64,
@@ -59,7 +68,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -112,6 +121,15 @@ impl Engine {
         if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
         self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; self.voices[ch].smooth_gain=self.voices[ch].gain; true
     }
+    pub fn store_pattern(&mut self,id:usize,p:Pattern)->bool{
+        if id>=self.patterns.len() || ![16,32,64].contains(&p.steps) || p.notes.iter().flatten().flatten().any(|n|n.key>127 || n.step>=64 || n.length==0 || n.length>64-n.step || !(0.0..=1.0).contains(&n.velocity)){return false;}
+        self.patterns[id]=p;true
+    }
+    pub fn set_arrangement(&mut self,clips:[Option<Clip>;128])->bool{
+        if clips.iter().flatten().any(|c|c.pattern>=16 || c.start>=4096 || c.track>=8){return false;}
+        self.arrangement=clips;true
+    }
+    pub fn set_song(&mut self,song:bool){self.stop();self.song=song;self.last_song_step=None;}
     pub fn set_notes(&mut self,ch:usize,notes:[Option<PianoNote>;128])->bool {
         if ch>=32 || !self.active[ch] || notes.iter().flatten().any(|n|n.key>127 || n.step>=64 || n.length==0 || n.length>64-n.step || !(0.0..=1.0).contains(&n.velocity)){return false;}
         self.notes[ch]=notes; true
@@ -126,15 +144,15 @@ impl Engine {
     }
     pub fn play(&mut self) { self.playing = true; }
     pub fn stop(&mut self) {
-        self.poly=[None;64]; self.playing = false; self.beat = 0.0; self.last_step = None;
+        self.last_song_step=None; self.poly=[None;64]; self.playing = false; self.beat = 0.0; self.last_step = None;
         for voice in &mut self.voices { voice.envelope = 0.0; voice.phase = 0.0; voice.position = None; }
     }
     pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
     pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
     pub fn next_frame(&mut self) -> [f32; 2] {
-        if self.playing && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
+        if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
         let step = (self.beat * 4.0).floor() as usize % self.steps;
-        if self.playing && self.last_step != Some(step) {
+        if self.playing && !self.song && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
                 if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); voice.age=0.0; voice.smooth_gain=voice.gain; }
             }
@@ -144,6 +162,32 @@ impl Engine {
                 }
             }
             self.last_step = Some(step);
+        }
+        if self.playing && self.song {
+            let end=self.arrangement.iter().flatten().map(|c|c.start+self.patterns[c.pattern].steps).max().unwrap_or(0);
+            let mut absolute=(self.beat*4.0).floor() as usize;
+            if end==0 {self.stop();return [0.0;2];}
+            if absolute>=end {
+                if !self.looping {self.stop();return [0.0;2];}
+                self.beat-=end as f64/4.0;absolute=(self.beat*4.0).floor() as usize;self.last_song_step=None;
+            }
+            if self.last_song_step!=Some(absolute){
+                for clip in self.arrangement.into_iter().flatten(){
+                    if absolute<clip.start {continue;}
+                    let local=absolute-clip.start;
+                    if local>=self.patterns[clip.pattern].steps {continue;}
+                    for ch in 0..32 {
+                        if !self.active[ch]{continue;}
+                        if self.patterns[clip.pattern].triggers[ch][local] {
+                            let v=&mut self.voices[ch];v.phase=0.0;v.envelope=1.0;v.position=Some(0.0);v.age=0.0;v.smooth_gain=v.gain;
+                        }
+                        for n in self.patterns[clip.pattern].notes[ch] {
+                            if let Some(n)=n {if n.step==local {self.note_on(ch,n.key,n.velocity,n.length.min(self.patterns[clip.pattern].steps-local) as f64*15.0/self.bpm);}}
+                        }
+                    }
+                }
+                self.last_song_step=Some(absolute);self.last_step=Some(absolute);
+            }
         }
         let mut mix = [0.0_f32; 2];
         let any_solo = (0..32).any(|i| self.active[i] && self.solo[i]);
