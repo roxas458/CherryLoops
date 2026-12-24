@@ -1,16 +1,13 @@
-# RustTone Studio
+# Cherry Loops (CL Studio)
 
-An independent, MIT-licensed digital audio workstation written in Rust, inspired by FL Studio.
+A free, open-source digital audio workstation written in Rust. MIT licensed.
 
-## 0.1.0 — Native Audio Engine & Sequencer Foundation
+## 0.2.0 — Development preview
 
-Early development preview, not production-ready.
-
-- Native egui/eframe Channel Rack with four channels and 16 steps.
-- CPAL audio output, 20–300 BPM, play, stop and loop.
-- Mono/stereo WAV loading, linear resampling, gain and pan.
-- Stereo peak meters and playback step highlighting.
-- Bounded SPSC audio command queue.
+- Channel Rack with up to 32 channels and 16/32/64 steps.
+- WAV sampler, drum kit, pitch and envelope controls.
+- Piano Roll, polyphonic playback, pattern bank and Playlist.
+- Mixer routing, EQ and native audio effects.
 
 ## Build
 
@@ -18,20 +15,16 @@ Install stable Rust and Cargo. On Linux install ALSA development headers and pkg
 
 ```sh
 cargo test --workspace
-cargo run --release -p rusttone-studio
+cargo run --release -p cl-studio
 ```
 
-Windows, Linux and macOS CI builds are available under [Actions](https://github.com/roxas458/RustTone-Studio/actions).
+Windows executable: `target/release/CLStudio.exe`. Linux executable: `target/release/CLStudio`.
 
-## Usage
+Manual Windows and Linux builds are available under [Actions](https://github.com/roxas458/CherryLoops/actions). macOS CI is temporarily suspended.
 
-Click a channel name to load a WAV file. Toggle steps, adjust gain, pan and tempo, and press Play. Unloaded channels use simple sine tones.
+## Limitations
 
-## Runtime validation
-
-Before release, launch the executable, load mono and stereo WAV files into all four channels, verify playback, pan, gain, loop and stop, and listen for glitches during repeated sample changes. CI success does not establish hardware audio compatibility.
-
-Project saving, MIDI, plugins, piano roll and arrangement are not yet implemented.
+Hardware playback validation, project persistence, MIDI and plugin hosting remain pending. Development preview, not production-ready.
 
 ## License
 
