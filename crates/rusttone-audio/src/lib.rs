@@ -1,4 +1,5 @@
 pub mod effects;
+pub mod synth;
 pub mod sampler;
 use sampler::Sample;
 #[derive(Clone,Copy,Debug)]
@@ -24,7 +25,7 @@ impl SamplerSettings {
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct PianoNote { pub key:u8, pub step:usize, pub length:usize, pub velocity:f32 }
 #[derive(Clone,Copy)]
-struct NoteVoice { ch:usize,key:u8,phase:f64,pos:f64,age:f64,velocity:f32,remaining:f64,release:Option<(f64,f32)> }
+struct NoteVoice { osc:synth::Osc, ch:usize,key:u8,phase:f64,pos:f64,age:f64,velocity:f32,remaining:f64,release:Option<(f64,f32)> }
 #[derive(Clone,Copy)]
 pub struct Pattern {pub steps:usize,pub triggers:[[bool;64];32],pub notes:[[Option<PianoNote>;128];32]}
 impl Default for Pattern {fn default()->Self{Self{steps:16,triggers:[[false;64];32],notes:[[None;128];32]}}}
@@ -34,6 +35,7 @@ pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
 pub struct MixerStrip {pub gain:f32,pub pan:f32,pub mute:bool,pub solo:bool,pub eq:[f32;3],pub eq_enabled:bool}
 impl Default for MixerStrip {fn default()->Self{Self{gain:1.0,pan:0.0,mute:false,solo:false,eq:[0.0;3],eq_enabled:false}}}
 pub struct Engine {
+    synths:[Option<synth::Synth>;32],
     fx:[[effects::Fx;8];33], processors:Vec<effects::Processor>,
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
@@ -74,7 +76,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::new(sample_rate)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::new(sample_rate)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -88,7 +90,7 @@ impl Engine {
     }
     pub fn set_channel_active(&mut self, ch: usize, active: bool) -> Option<Sample> {
         if ch>=32 || self.active[ch]==active { return None; }
-        self.notes[ch]=[None;128]; for v in &mut self.poly {if v.is_some_and(|n|n.ch==ch){*v=None;}} self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
+        self.synths[ch]=None; self.notes[ch]=[None;128]; for v in &mut self.poly {if v.is_some_and(|n|n.ch==ch){*v=None;}} self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
         let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.smooth_gain=0.15; v.pan=0.0; v.pitch=1.0; v.settings=SamplerSettings::default(); v.age=0.0; v.sample.take()
     }
     pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
@@ -167,10 +169,11 @@ impl Engine {
         if ch>=32 || !self.active[ch] || notes.iter().flatten().any(|n|n.key>127 || n.step>=64 || n.length==0 || n.length>64-n.step || !(0.0..=1.0).contains(&n.velocity)){return false;}
         self.notes[ch]=notes; true
     }
+    pub fn set_synth(&mut self,ch:usize,s:Option<synth::Synth>)->bool{if ch>=32||!self.active[ch]||s.is_some_and(|x|!x.valid()){return false;}self.synths[ch]=s;for n in &mut self.poly{if n.is_some_and(|v|v.ch==ch){*n=None;}}self.voices[ch].position=None;self.voices[ch].envelope=0.0;true}
     pub fn note_on(&mut self,ch:usize,key:u8,velocity:f32,seconds:f64)->bool {
         if ch>=32 || !self.active[ch] || key>127 || !(0.0..=1.0).contains(&velocity) || !seconds.is_finite() || seconds<=0.0{return false;}
         let i=self.poly.iter().position(Option::is_none).unwrap_or(0);
-        self.poly[i]=Some(NoteVoice{ch,key,phase:0.0,pos:0.0,age:0.0,velocity,remaining:seconds,release:None}); true
+        self.poly[i]=Some(NoteVoice{osc:synth::Osc::new((i as u32+1)*7919),ch,key,phase:0.0,pos:0.0,age:0.0,velocity,remaining:seconds,release:None}); true
     }
     pub fn note_off(&mut self,ch:usize,key:u8) {
         for n in self.poly.iter_mut().flatten(){if n.ch==ch && n.key==key {n.remaining=0.0;}}
@@ -187,9 +190,10 @@ impl Engine {
         let step = (self.beat * 4.0).floor() as usize % self.steps;
         if self.playing && !self.song && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
-                if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); voice.age=0.0; voice.smooth_gain=voice.gain; }
+                if self.active[i] && self.pattern[i][step] && self.synths[i].is_none() { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); voice.age=0.0; voice.smooth_gain=voice.gain; }
             }
             for ch in 0..32 {
+                if self.synths[ch].is_some() && self.pattern[ch][step]{self.note_on(ch,60,0.8,15.0/self.bpm);}
                 for n in self.notes[ch] {
                     if let Some(n)=n {if n.step==step {self.note_on(ch,n.key,n.velocity,n.length.min(self.steps-step) as f64*15.0/self.bpm);}}
                 }
@@ -212,7 +216,7 @@ impl Engine {
                     for ch in 0..32 {
                         if !self.active[ch]{continue;}
                         if self.patterns[clip.pattern].triggers[ch][local] {
-                            let v=&mut self.voices[ch];v.phase=0.0;v.envelope=1.0;v.position=Some(0.0);v.age=0.0;v.smooth_gain=v.gain;
+                            if self.synths[ch].is_some(){self.note_on(ch,60,0.8,15.0/self.bpm);}else{let v=&mut self.voices[ch];v.phase=0.0;v.envelope=1.0;v.position=Some(0.0);v.age=0.0;v.smooth_gain=v.gain;}
                         }
                         for n in self.patterns[clip.pattern].notes[ch] {
                             if let Some(n)=n {if n.step==local {self.note_on(ch,n.key,n.velocity,n.length.min(self.patterns[clip.pattern].steps-local) as f64*15.0/self.bpm);}}
@@ -230,7 +234,7 @@ impl Engine {
             let target=if audible {voice.gain} else {0.0};
             let alpha=(1.0-(-1.0/(0.005*self.sample_rate)).exp()) as f32;
             voice.smooth_gain+=(target-voice.smooth_gain)*alpha;
-            let frame = if let Some(sample) = &voice.sample {
+            let frame = if self.synths[i].is_some(){[0.0;2]}else if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
                     let cfg=voice.settings;
                     let len=sample.frames.len() as f64;
@@ -272,15 +276,15 @@ impl Engine {
             let Some(mut n)=*slot else {continue;};
             let v=&self.voices[n.ch]; let cfg=v.settings;
             let dt=1.0/self.sample_rate;
-            let held=cfg.level(n.age,f64::INFINITY);
+            let synth=self.synths[n.ch];let held=synth.map_or_else(||cfg.level(n.age,f64::INFINITY),|s|s.envelope(n.age));
             if n.remaining<=0.0 && n.release.is_none(){n.release=Some((0.0,held));}
             let level=if let Some((t,initial))=n.release {
-                let duration=(cfg.release as f64).max(0.003);
+                let duration=(synth.map_or(cfg.release,|s|s.release) as f64).max(0.003);
                 if t>=duration {*slot=None;continue;}
                 n.release=Some((t+dt,initial)); initial*(1.0-t/duration) as f32
             } else {held};
             let ratio=2_f64.powf((n.key as f64-60.0)/12.0)*v.pitch;
-            let frame=if let Some(sample)=&v.sample {
+            let frame=if let Some(s)=synth {let x=n.osc.render(s,261.625565*ratio,n.age,self.sample_rate);[x;2]}else if let Some(sample)=&v.sample {
                 let start=(cfg.start as f64*sample.frames.len() as f64).floor();
                 let end=(cfg.end as f64*sample.frames.len() as f64).ceil();
                 let span=end-start;
@@ -384,3 +388,5 @@ mod preview_tests {
 #[cfg(test)] mod arrangement_tests {use super::*; #[test] fn song_plays_pattern_clip(){let mut e=Engine::new(48000,120.0);let mut p=Pattern::default();p.triggers[0][0]=true;e.store_pattern(1,p);e.set_sample(0,Sample{frames:vec![[1.0;2];4],rate:48000});let mut clips=[None;128];clips[0]=Some(Clip{pattern:1,start:0,track:0});assert!(e.set_arrangement(clips));e.set_song(true);e.play();assert_eq!(e.next_frame(),[0.15;2]);} }
 
 #[cfg(test)] mod mixer_tests{use super::*;#[test]fn routing_and_master(){let mut e=Engine::new(48000,120.0);e.stop();e.set_sample(0,Sample{frames:vec![[1.0;2];8],rate:48000});e.route(0,7);e.set_mixer(7,MixerStrip{gain:0.5,..Default::default()});e.preview(0);assert!((e.next_frame()[0]-0.075).abs()<1e-6);assert!(e.take_peaks()[7][0]>0.0);e.set_mixer(32,MixerStrip{mute:true,..Default::default()});assert_eq!(e.next_frame(),[0.0;2]);}}
+
+#[cfg(test)] mod synth_tests {use super::*;#[test]fn synth_routes_and_releases(){let mut e=Engine::new(48000,120.0);e.stop();assert!(e.set_synth(0,Some(synth::Synth::default())));e.route(0,7);e.note_on(0,60,0.5,0.01);e.note_on(0,64,0.5,0.01);let mut peak=0.0_f32;for _ in 0..1000{peak=peak.max(e.next_sample().abs());}assert!(peak>0.0);assert!(e.take_peaks()[7][0]>0.0);for _ in 0..8000{e.next_frame();}assert_eq!(e.next_frame(),[0.0;2]);}}
