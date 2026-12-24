@@ -10,6 +10,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { dsp_load:AtomicU32, rate:AtomicU32, step: AtomicU32, left: AtomicU32, right: AtomicU32, buses:[[AtomicU32;2];33] }
 impl Default for Meter {fn default()->Self{Self{dsp_load:AtomicU32::new(0),rate:AtomicU32::new(48000),step:AtomicU32::new(0),left:AtomicU32::new(0),right:AtomicU32::new(0),buses:std::array::from_fn(|_|std::array::from_fn(|_|AtomicU32::new(0)))}}}
 enum Command {
+    LiveOn(usize,u8,f32), LiveOff(usize,u8),
     Restore(Box<Engine>),
     Synth(usize,Option<Synth>),
     Effect(usize,usize,Fx,Option<Processor>),
@@ -51,6 +52,7 @@ struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNo
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    midi_connection:Option<midir::MidiInputConnection<()>>, midi_rx:Option<std::sync::mpsc::Receiver<[u8;3]>>, midi_filter:usize,midi_record:bool,midi_held:std::collections::HashMap<(u8,u8),(usize,usize,f32)>,
     resources:sysinfo::System,resource_at:std::time::Instant,cpu_percent:f32,ram_bytes:u64,
     browser_cache:BrowserCache,
     mixer_docked:bool,piano_docked:bool,workspace_tab:usize,
@@ -93,7 +95,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -177,6 +179,18 @@ impl Studio {
     fn commit_clips(&mut self,clips:Vec<Clip>){
         let mut packed=[None;128];for (i,c) in clips.iter().take(128).enumerate(){packed[i]=Some(*c);}
         if self.send(Command::Arrangement(packed)){self.clips=clips;}
+    }
+    fn disconnect_midi(&mut self){self.midi_connection=None;self.midi_rx=None;let held=std::mem::take(&mut self.midi_held);for ((_,key),(ch,_,_)) in held{self.send(Command::LiveOff(ch,key));}}
+    fn connect_midi(&mut self,index:usize){
+        self.disconnect_midi();
+        let result=(||->Result<_,String>{let input=midir::MidiInput::new("FL Rust Studio").map_err(|e|e.to_string())?;let ports=input.ports();let port=ports.get(index).ok_or("MIDI port unavailable")?;let (tx,rx)=std::sync::mpsc::sync_channel(1024);let connection=input.connect(port,"FL Rust Input",move |_,msg,_|{if msg.len()==3{let _=tx.try_send([msg[0],msg[1],msg[2]]);}},()).map_err(|e|e.to_string())?;Ok((connection,rx))})();
+        match result{Ok((connection,rx))=>{self.midi_connection=Some(connection);self.midi_rx=Some(rx);self.status="MIDI connected".into();},Err(e)=>self.status=e}
+    }
+    fn poll_midi(&mut self){
+        for _ in 0..128{let Some([status,key,vel])=self.midi_rx.as_ref().and_then(|r|r.try_recv().ok())else{break;};let channel=status&15;let kind=status&240;if key>127||vel>127{continue;}
+        if kind==144&&vel>0{if self.midi_filter!=0&&self.midi_filter!=channel as usize+1{continue;}let ch=self.selected;let step=(self.meter.step.load(Ordering::Relaxed).saturating_sub(1) as usize)%self.steps;let velocity=vel as f32/127.0;if self.send(Command::LiveOn(ch,key,velocity)){self.midi_held.insert((channel,key),(ch,step,velocity));}}
+        else if kind==128||kind==144{if let Some((ch,start,velocity))=self.midi_held.remove(&(channel,key)){self.send(Command::LiveOff(ch,key));if self.midi_record&&(21..=108).contains(&key)&&self.notes[ch].len()<128{let end=(self.meter.step.load(Ordering::Relaxed).saturating_sub(1) as usize)%self.steps;let mut notes=self.notes[ch].clone();notes.push(PianoNote{key,step:start,length:end.saturating_sub(start).max(1).min(self.steps-start),velocity});self.commit_notes(ch,notes);}}}
+        }
     }
     fn import_midi(&mut self){
         if let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file(){
@@ -481,6 +495,7 @@ impl Studio {
 impl eframe::App for Studio {
     fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{mixer_docked:self.mixer_docked,piano_docked:self.piano_docked,workspace_tab:self.workspace_tab,rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll_midi();if self.midi_connection.is_some(){ctx.request_repaint_after(std::time::Duration::from_millis(8));}
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){let path=self.project_path.as_ref().map(|p|p.with_extension("autosave.flrust")).unwrap_or_else(recovery_path);if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let tmp=path.with_extension("tmp");if let Err(e)=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,&path)){self.status=format!("Autosave failed: {e}");}}}}
         if self.resource_at.elapsed().as_secs()>=1{self.resource_at=std::time::Instant::now();if let Ok(pid)=sysinfo::get_current_pid(){self.resources.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]),true);if let Some(p)=self.resources.process(pid){self.cpu_percent=p.cpu_usage();self.ram_bytes=p.memory();}}}
@@ -522,6 +537,7 @@ impl eframe::App for Studio {
                 });
                 ui.menu_button("View", |ui| { ui.checkbox(&mut self.browser,"Sample browser"); });
                 ui.menu_button("Options", |ui| {
+                    ui.menu_button("MIDI input",|ui|{if let Ok(input)=midir::MidiInput::new("FL Rust Ports"){for (i,port) in input.ports().iter().enumerate(){if ui.button(input.port_name(port).unwrap_or_else(|_|format!("MIDI {}",i+1))).clicked(){self.connect_midi(i);}}}if ui.button("Disconnect").clicked(){self.disconnect_midi();}ui.add(egui::Slider::new(&mut self.midi_filter,0..=16).text("Channel (0 = all)"));ui.checkbox(&mut self.midi_record,"Record notes");});
                     ui.checkbox(&mut self.low_performance,"Low Performance");
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
@@ -732,7 +748,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(Retired::Sample(old));}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
-                Command::Notes(c,n)=>{engine.set_notes(c,n);}, Command::Audition(c,k,v)=>{engine.note_on(c,k,v,0.25);}, Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
+                Command::LiveOn(c,k,v)=>{engine.note_on(c,k,v,3600.0);},Command::LiveOff(c,k)=>{engine.note_off(c,k);},Command::Notes(c,n)=>{engine.set_notes(c,n);}, Command::Audition(c,k,v)=>{engine.note_on(c,k,v,0.25);}, Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
