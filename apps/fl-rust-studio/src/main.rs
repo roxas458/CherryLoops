@@ -32,6 +32,8 @@ fn main() -> eframe::Result {
         cc.egui_ctx.set_style(style);
         let mut studio=Studio::new();
         if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
+        let recovery=recovery_path();if recovery.is_file()&&rfd::MessageDialog::new().set_title("Project recovery").set_description("Open the last untitled recovery snapshot?").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{studio.recover(&recovery);}
         Ok(Box::new(studio))
     }));
     if let Err(ref error)=result{eprintln!("{error}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),error.to_string());}
@@ -111,6 +113,7 @@ impl Studio {
         let result=(||->Result<(),Box<dyn std::error::Error>>{let bytes=serde_json::to_vec_pretty(&self.project_data())?;let temp=path.with_extension("flrust.tmp");std::fs::write(&temp,bytes)?;if path.exists(){std::fs::copy(&path,path.with_extension("flrust.bak"))?;}std::fs::rename(&temp,&path)?;Ok(())})();
         match result{Ok(())=>{self.status=format!("Saved {}",path.display());self.project_path=Some(path);self.saved_snapshot=serde_json::to_vec(&self.project_data()).ok();},Err(e)=>self.status=format!("Save failed: {e}")}
     }
+    fn recover(&mut self,path:&std::path::Path){let result=(||->Result<ProjectFile,Box<dyn std::error::Error>>{if std::fs::metadata(path)?.len()>32*1024*1024{return Err("Recovery file too large".into());}Ok(serde_json::from_slice(&std::fs::read(path)?)?)})();match result{Ok(p)=>match self.restore_project(p,path){Ok(())=>{self.project_path=None;self.saved_snapshot=None;self.status="Recovered project; use Save As".into();},Err(e)=>self.status=e},Err(e)=>self.status=e.to_string()}}
     fn dirty(&self)->bool{serde_json::to_vec(&self.project_data()).ok()!=self.saved_snapshot}
     fn confirm_replace(&self)->bool{!self.dirty()||rfd::MessageDialog::new().set_title("Unsaved project").set_description("Discard unsaved changes? Save your project first if needed.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes}
     fn new_project(&mut self){
@@ -181,7 +184,7 @@ impl eframe::App for Studio {
     fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
-        if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){if let Some(path)=&self.project_path{if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let _=std::fs::write(path.with_extension("autosave.flrust"),bytes);}}}}
+        if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){let path=self.project_path.as_ref().map(|p|p.with_extension("autosave.flrust")).unwrap_or_else(recovery_path);if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let tmp=path.with_extension("tmp");if let Err(e)=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,&path)){self.status=format!("Autosave failed: {e}");}}}}
         ctx.request_repaint_after(std::time::Duration::from_secs(120));
         if !ctx.wants_keyboard_input(){
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::N)){self.new_project();}
@@ -201,6 +204,7 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("Recover Project...").clicked(){if self.confirm_replace(){if let Some(path)=rfd::FileDialog::new().add_filter("FL Rust recovery",&["flrust","bak"]).pick_file(){self.recover(&path);}}ui.close_menu();}
                     if ui.button("New Project").clicked(){self.new_project();ui.close_menu();}
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
@@ -746,3 +750,5 @@ fn toolbar_icon(ui:&mut egui::Ui,kind:usize,active:bool,tip:&str)->egui::Respons
  let (r,response)=ui.allocate_exact_size(egui::vec2(29.0,29.0),egui::Sense::click());let p=ui.painter();let color=egui::Color32::from_gray(220);let s=egui::Stroke::new(1.5,color);p.rect_filled(r,3.0,if active{egui::Color32::from_rgb(154,75,92)}else if response.hovered(){egui::Color32::from_gray(75)}else{egui::Color32::from_gray(48)});let q=|x:f32,y:f32|r.min+egui::vec2(x,y);
  match kind{0=>{p.add(egui::Shape::convex_polygon(vec![q(10.0,7.0),q(10.0,22.0),q(22.0,14.5)],color,egui::Stroke::NONE));},1=>{p.rect_filled(egui::Rect::from_min_max(q(9.0,9.0),q(20.0,20.0)),1.0,color);},2|3=>{for i in 0..3{let y=8.0+i as f32*6.0;p.line_segment([q(6.0,y),q(23.0,y)],s);if kind==3{p.rect_filled(egui::Rect::from_min_size(q(8.0+i as f32*5.0,y-2.0),egui::vec2(4.0,4.0)),0.0,color);}}},4=>{for i in 0..4{let x=6.0+i as f32*5.0;p.line_segment([q(x,6.0),q(x,23.0)],s);}p.line_segment([q(6.0,23.0),q(21.0,23.0)],s);},5=>{for i in 0..3{let x=8.0+i as f32*6.0;let y=9.0+i as f32*4.0;p.line_segment([q(x,5.0),q(x,24.0)],s);p.rect_filled(egui::Rect::from_center_size(q(x,y),egui::vec2(5.0,4.0)),1.0,color);}},_=>{p.add(egui::Shape::line((0..21).map(|i|q(4.0+i as f32,14.0+(i as f32*0.65).sin()*7.0)).collect(),s));}}response.on_hover_text(tip)
 }
+
+fn recovery_path()->std::path::PathBuf{std::env::temp_dir().join("FLRust-untitled-recovery.flrust")}
