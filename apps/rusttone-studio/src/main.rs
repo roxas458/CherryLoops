@@ -33,7 +33,7 @@ fn main() -> eframe::Result {
     }))
 }
 struct Studio {
-    rack_open:bool,
+    rack_open:bool,synth_open:bool,
     synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
@@ -67,7 +67,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { rack_open:false,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { rack_open:false,synth_open:false,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -123,6 +123,13 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
+        if !ctx.wants_keyboard_input(){
+            if ctx.input(|i|i.key_pressed(egui::Key::F5)){self.playlist=true;}
+            if ctx.input(|i|i.key_pressed(egui::Key::F6)){self.rack_open=!self.rack_open;}
+            if ctx.input(|i|i.key_pressed(egui::Key::F7)){self.piano_open=!self.piano_open;}
+            if ctx.input(|i|i.key_pressed(egui::Key::F9)){self.mixer_open=!self.mixer_open;}
+            if ctx.input(|i|i.key_pressed(egui::Key::Escape)){self.send(Command::Stop);}
+        }
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -144,14 +151,17 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
 
             ui.horizontal(|ui| {
-                if ui.button("Play").clicked() && self.save_pattern() { self.send(Command::Play); }
+                if ui.button("▶ Play").clicked() && self.save_pattern() { self.send(Command::Play); }
                 for song in [false,true] {
                     if ui.selectable_label(self.song==song,if song {"Song"}else{"Pattern"}).clicked() && self.save_pattern() && self.send(Command::Song(song)){self.song=song;}
                 }
-                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;}
-                if ui.button("Stop").clicked() { self.send(Command::Stop); }
+                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;} if ui.button("CL Synth").clicked(){self.synth_open=true;}
+                if ui.button("■ Stop").clicked() { self.send(Command::Stop); }
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
+                let step=self.meter.step.load(Ordering::Relaxed).saturating_sub(1);
+                let secs=step as f64*15.0/self.bpm;
+                ui.monospace(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64));
                 let mut bpm = self.bpm;
                 if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)) { self.bpm=bpm; }
             });
@@ -160,7 +170,7 @@ impl eframe::App for Studio {
             egui::SidePanel::left("browser").default_width(240.0).resizable(true).show(ctx, |ui| {
                 ui.label(egui::RichText::new("Browser").strong());
                 ui.collapsing("Current project",|ui|{ui.label(format!("{} patterns",self.bank.len()));ui.label(format!("{} channels",self.active.iter().filter(|v|**v).count()));});
-                ui.collapsing("Instruments",|ui|{if ui.button("CL Synth").clicked(){self.rack_open=true;}});
+                ui.collapsing("Instruments",|ui|{if ui.button("CL Synth").clicked(){self.synth_open=true;}});
                 ui.separator();
                 if ui.button("Open folder").clicked() { self.pick_folder(); }
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
@@ -255,48 +265,8 @@ impl eframe::App for Studio {
                 egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
                 if bus!=self.routing[ch] && self.send(Command::Route(ch,bus)){self.routing[ch]=bus;}
             });
-            ui.heading("CL Synth");
-            let ch=self.selected;
-            let old=self.synths[ch];let mut enabled=old.is_some();let mut synth=old.unwrap_or_default();
-            ui.horizontal(|ui|{
-                ui.checkbox(&mut enabled,"Use CL Synth");
-                if enabled{
-                    for (i,name) in ["Init","Lead","Pad","Bass"].iter().enumerate(){if ui.button(*name).clicked(){synth=Synth::preset(i);}}
-                    if ui.button("Audition").clicked(){self.send(Command::Audition(ch,60,0.8));}
-                }
-            });
-            if enabled{
-                ui.horizontal_wrapped(|ui|{
-                    for i in 0..2{egui::ComboBox::from_id_salt(("osc",i)).selected_text(format!("OSC {}: {:?}",i+1,synth.waves[i])).show_ui(ui,|ui|{for w in [Wave::Sine,Wave::Triangle,Wave::Saw,Wave::Square]{ui.selectable_value(&mut synth.waves[i],w,format!("{:?}",w));}});}
-                    ui.add(egui::Slider::new(&mut synth.mix,0.0..=1.0).text("OSC mix"));
-                    for i in 0..2 {
-                        ui.add(egui::Slider::new(&mut synth.tune[i],-24.0..=24.0).text(format!("OSC {} semitones",i+1)));
-                        ui.add(egui::Slider::new(&mut synth.gain[i],0.0..=1.0).text(format!("OSC {} gain",i+1)));
-                    }
-                    egui::ComboBox::from_id_salt("synth_filter").selected_text(format!("{:?}",synth.filter)).show_ui(ui,|ui|{
-                        for mode in [Filter::Off,Filter::LowPass,Filter::HighPass,Filter::BandPass]{ui.selectable_value(&mut synth.filter,mode,format!("{:?}",mode));}
-                    });
-                    ui.add(egui::Slider::new(&mut synth.cutoff,20.0..=20000.0).logarithmic(true).text("Cutoff Hz"));
-                    ui.add(egui::Slider::new(&mut synth.resonance,0.5..=10.0).text("Resonance Q"));
-                    ui.add(egui::Slider::new(&mut synth.noise,0.0..=1.0).text("Noise"));
-                });
-                ui.horizontal_wrapped(|ui|{
-                    ui.add(egui::Slider::new(&mut synth.attack,0.0..=5.0).text("Attack"));
-                    ui.add(egui::Slider::new(&mut synth.decay,0.0..=5.0).text("Decay"));
-                    ui.add(egui::Slider::new(&mut synth.sustain,0.0..=1.0).text("Sustain"));
-                    ui.add(egui::Slider::new(&mut synth.release,0.0..=5.0).text("Release"));
-                    ui.add(egui::Slider::new(&mut synth.lfo_hz,0.1..=20.0).text("LFO Hz"));
-                    ui.add(egui::Slider::new(&mut synth.lfo_depth,0.0..=1.0).text("Vibrato"));
-                    ui.checkbox(&mut synth.unison,"Unison");
-                    ui.add(egui::Slider::new(&mut synth.width,0.0..=1.0).text("Stereo width"));
-                    ui.add(egui::Slider::new(&mut synth.glide,0.0..=2.0).text("Glide seconds"));
-                    ui.add(egui::Slider::new(&mut synth.lfo_filter,0.0..=1.0).text("LFO cutoff"));
-                    ui.add(egui::Slider::new(&mut synth.lfo_amp,0.0..=1.0).text("LFO amplitude"));
-                    ui.add(egui::Slider::new(&mut synth.detune,0.0..=50.0).text("Detune cents"));
-                });
-            }
-            let next=if enabled{Some(synth)}else{None};
-            if next!=old && self.send(Command::Synth(ch,next)){self.synths[ch]=next;}
+            if ui.button("Open CL Synth").clicked(){self.synth_open=true;}
+            ui.separator();
             ui.heading("Sampler envelope");
             let ch=self.selected;
             let mut cfg=self.settings[ch];
@@ -347,6 +317,52 @@ impl eframe::App for Studio {
             }
         });});}
         self.rack_open=rack_open;
+            let mut synth_open=self.synth_open;
+            if synth_open {egui::Window::new("CL Synth").open(&mut synth_open).default_width(500.0).show(ctx,|ui|{
+            let ch=self.selected;
+            let old=self.synths[ch];let mut enabled=old.is_some();let mut synth=old.unwrap_or_default();
+            ui.horizontal(|ui|{
+                ui.checkbox(&mut enabled,"Use CL Synth");
+                if enabled{
+                    for (i,name) in ["Init","Lead","Pad","Bass"].iter().enumerate(){if ui.button(*name).clicked(){synth=Synth::preset(i);}}
+                    if ui.button("Audition").clicked(){self.send(Command::Audition(ch,60,0.8));}
+                }
+            });
+            if enabled{
+                ui.horizontal_wrapped(|ui|{
+                    for i in 0..2{egui::ComboBox::from_id_salt(("osc",i)).selected_text(format!("OSC {}: {:?}",i+1,synth.waves[i])).show_ui(ui,|ui|{for w in [Wave::Sine,Wave::Triangle,Wave::Saw,Wave::Square]{ui.selectable_value(&mut synth.waves[i],w,format!("{:?}",w));}});}
+                    ui.add(egui::Slider::new(&mut synth.mix,0.0..=1.0).text("OSC mix"));
+                    for i in 0..2 {
+                        ui.add(egui::Slider::new(&mut synth.tune[i],-24.0..=24.0).text(format!("OSC {} semitones",i+1)));
+                        ui.add(egui::Slider::new(&mut synth.gain[i],0.0..=1.0).text(format!("OSC {} gain",i+1)));
+                    }
+                    egui::ComboBox::from_id_salt("synth_filter").selected_text(format!("{:?}",synth.filter)).show_ui(ui,|ui|{
+                        for mode in [Filter::Off,Filter::LowPass,Filter::HighPass,Filter::BandPass]{ui.selectable_value(&mut synth.filter,mode,format!("{:?}",mode));}
+                    });
+                    ui.add(egui::Slider::new(&mut synth.cutoff,20.0..=20000.0).logarithmic(true).text("Cutoff Hz"));
+                    ui.add(egui::Slider::new(&mut synth.resonance,0.5..=10.0).text("Resonance Q"));
+                    ui.add(egui::Slider::new(&mut synth.noise,0.0..=1.0).text("Noise"));
+                });
+                ui.horizontal_wrapped(|ui|{
+                    ui.add(egui::Slider::new(&mut synth.attack,0.0..=5.0).text("Attack"));
+                    ui.add(egui::Slider::new(&mut synth.decay,0.0..=5.0).text("Decay"));
+                    ui.add(egui::Slider::new(&mut synth.sustain,0.0..=1.0).text("Sustain"));
+                    ui.add(egui::Slider::new(&mut synth.release,0.0..=5.0).text("Release"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_hz,0.1..=20.0).text("LFO Hz"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_depth,0.0..=1.0).text("Vibrato"));
+                    ui.checkbox(&mut synth.unison,"Unison");
+                    ui.add(egui::Slider::new(&mut synth.width,0.0..=1.0).text("Stereo width"));
+                    ui.add(egui::Slider::new(&mut synth.glide,0.0..=2.0).text("Glide seconds"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_filter,0.0..=1.0).text("LFO cutoff"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_amp,0.0..=1.0).text("LFO amplitude"));
+                    ui.add(egui::Slider::new(&mut synth.detune,0.0..=50.0).text("Detune cents"));
+                });
+            }
+            let next=if enabled{Some(synth)}else{None};
+            if next!=old && self.send(Command::Synth(ch,next)){self.synths[ch]=next;}
+            });}
+            self.synth_open=synth_open;
+
         let mut mixer_open=self.mixer_open;
         if mixer_open {
             egui::Window::new("Mixer").open(&mut mixer_open).default_size([1050.0,480.0]).show(ctx,|ui|{
@@ -409,6 +425,7 @@ impl eframe::App for Studio {
                 ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=(ui.available_height()/8.0).max(36.0);
+                    ui.horizontal(|ui|{ui.add_space(80.0);for bar in 0..16{ui.allocate_ui_with_layout(egui::vec2(16.0*w,18.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.monospace(format!("{}",bar+1));});}});
                     let (r,response)=ui.allocate_exact_size(egui::vec2(80.0+256.0*w,8.0*h),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for t in 0..8 {
