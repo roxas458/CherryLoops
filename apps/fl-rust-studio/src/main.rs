@@ -34,7 +34,7 @@ fn main() -> eframe::Result {
         style.spacing.button_padding = egui::vec2(6.0,3.0);
         cc.egui_ctx.set_style(style);
         let mut studio=Studio::new();
-        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
+        if let Some(storage)=cc.storage {if let Some(p)=eframe::get_value::<Workspace>(storage,"workspace_v1"){studio.rack_docked=p.rack_docked;studio.rack_compact=p.rack_compact;studio.piano_max=p.piano_max;studio.rack_pin=p.rack_pin;studio.mixer_pin=p.mixer_pin;studio.folder=p.folder.filter(|p|p.is_dir());studio.zoom=p.zoom.clamp(0.8,1.6);studio.low_performance=p.low;studio.browser=p.browser;studio.rack_open=p.rack;studio.piano_open=p.piano;studio.mixer_open=p.mixer;studio.synth_open=p.synth;cc.egui_ctx.set_zoom_factor(studio.zoom);}}
         studio.saved_snapshot=serde_json::to_vec(&studio.project_data()).ok();
         let recovery=recovery_path();if recovery.is_file()&&rfd::MessageDialog::new().set_title("Project recovery").set_description("Open the last untitled recovery snapshot?").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes{studio.recover(&recovery);}
         Ok(Box::new(studio))
@@ -44,12 +44,13 @@ fn main() -> eframe::Result {
 }
 enum Retired { Engine(Box<Engine>), Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
-struct Workspace {#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
+struct Workspace {#[serde(default)] rack_docked:bool,#[serde(default)] rack_compact:bool,#[serde(default)] piano_max:bool,#[serde(default)] rack_pin:bool,#[serde(default)] mixer_pin:bool,folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectFile {#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    rack_docked:bool,rack_compact:bool,
     piano_offset:usize,
     piano_max:bool,rack_pin:bool,mixer_pin:bool,
     saved_snapshot:Option<Vec<u8>>,last_backup:std::time::Instant,drums:[Option<usize>;32],project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
@@ -88,7 +89,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -179,6 +180,139 @@ impl Studio {
         if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if self.group_drag.as_ref().is_none_or(|(_,original,_)|*original==old){self.undo.push((self.pattern_id,ch,old));}if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
     }
     fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
+    fn rack_ui(&mut self,ui:&mut egui::Ui){
+            egui::ScrollArea::vertical().show(ui,|ui| {
+            ui.horizontal(|ui|{ui.checkbox(&mut self.rack_docked,"Dock");ui.checkbox(&mut self.rack_compact,"Compact");if !self.rack_docked{ui.checkbox(&mut self.rack_pin,"Lock position");}if ui.button("Piano Roll (F7)").clicked(){self.piano_open=true;}ui.label(format!("{} / 32 channels",self.active.iter().filter(|&&v|v).count()));});
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("pattern_select").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{
+                    for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
+                });
+                for copy in [false,true] {
+                    if ui.add_enabled(self.bank.len()<16,egui::Button::new(if copy {"Duplicate"}else{"+ Pattern"})).clicked() && self.save_pattern(){
+                        let id=self.bank.len();let p=if copy {self.snapshot()}else{Pattern::default()};
+                        if self.send(Command::Store(id,Box::new(p))){self.bank.push(p);self.pattern_names.push(format!("Pattern {:02}",id+1));self.choose_pattern(id);}
+                    }
+                }
+                ui.text_edit_singleline(&mut self.pattern_names[self.pattern_id]);
+                if ui.button("Load drum kit").clicked() {
+                    for (ch,name) in ["Kick","Snare","Hi-Hat","Clap"].into_iter().enumerate() {
+                        if !self.active[ch] {
+                            if !self.send(Command::Active(ch,true)) { continue; }
+                            self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
+                        }
+                        let sample=drum(ch); let wave=waveform(&sample); let info=(sample.frames.len(),sample.rate);
+                        if self.send(Command::Load(ch,sample)) { self.drums[ch]=Some(ch);self.sample_paths[ch]=None; self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
+                    }
+                }
+                for n in [16,32,64] {
+                    if ui.selectable_label(self.steps==n,format!("{n} steps")).clicked() && self.send(Command::Steps(n)) { self.steps=n; }
+                }
+                if ui.button("+ Channel").clicked() {
+                    if let Some(ch)=self.active.iter().position(|v| !v) {
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.drums[ch]=None;self.sample_paths[ch]=None; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
+                    }
+                }
+                if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
+                    let ch=self.selected;
+                    if self.send(Command::Active(ch,false)) { self.active[ch]=false; self.selected=self.active.iter().position(|v| *v).unwrap_or(0); }
+                }
+            });
+            ui.horizontal(|ui| { ui.label("Channel name"); ui.text_edit_singleline(&mut self.names[self.selected]); });
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+            let current = self.meter.step.load(Ordering::Relaxed);
+            ui.horizontal(|ui| {
+                for (label, value) in [("L", &self.meter.left), ("R", &self.meter.right)] {
+                    ui.label(label);
+                    ui.add(egui::ProgressBar::new(f32::from_bits(value.load(Ordering::Relaxed))).desired_width(150.0));
+                }
+            });
+            for ch in 0..32 {
+                if !self.active[ch] { continue; }
+                ui.horizontal(|ui| {
+                    let channel_color=if self.synths[ch].is_some(){egui::Color32::from_rgb(112,180,220)}else if self.drums[ch].is_some(){egui::Color32::from_rgb(224,156,95)}else if self.sample_paths[ch].is_some(){egui::Color32::from_rgb(125,194,150)}else{egui::Color32::GRAY};
+                    let target=ui.selectable_label(self.selected == ch, egui::RichText::new(format!("{:02}",ch+1)).color(channel_color));
+                    if target.clicked(){self.selected=ch;}
+                    if let Some(path)=target.dnd_release_payload::<std::path::PathBuf>(){self.load_sample(ch,(*path).clone());}
+                    if ui.add_sized([if self.rack_compact{84.0}else{120.0},22.0],egui::Button::new(&self.names[ch])).clicked() { self.selected=ch;
+                        if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
+                            self.load_sample(ch,path);
+                        }
+                    }
+                    let m=!self.muted[ch]; let solo=!self.solo[ch];
+                    if ui.selectable_label(self.muted[ch],"M").clicked() && self.send(Command::Mute(ch,m)) { self.muted[ch]=m; }
+                    if ui.selectable_label(self.solo[ch],"S").clicked() && self.send(Command::Solo(ch,solo)) { self.solo[ch]=solo; }
+                    for step in 0..self.steps {
+                        let active=self.pattern[ch][step];
+                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(176,99,108) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(81,66,72) };
+                        if ui.add(egui::Button::new("").fill(color).min_size(egui::vec2(if self.rack_compact{13.0}else{20.0},if self.rack_compact{18.0}else{23.0}))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
+                    }
+                    let mut gain=self.gain[ch];
+                    if knob(ui,&mut gain,0.0,1.0,"Vol") && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
+                    let mut pan=self.pan[ch];
+                    if knob(ui,&mut pan,-1.0,1.0,"Pan") && self.send(Command::Pan(ch,pan)) { self.pan[ch]=pan; }
+                });
+            }
+            });
+            if self.rack_compact{return;}
+            ui.separator();
+            ui.label("Click a channel name to load a WAV file.");
+            ui.horizontal(|ui|{
+                let ch=self.selected;let mut bus=self.routing[ch];
+                egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
+                if bus!=self.routing[ch] && self.send(Command::Route(ch,bus)){self.routing[ch]=bus;}
+            });
+            if ui.button("Open FL Rust Synth").clicked(){self.synth_open=true;}
+            ui.separator();
+            ui.heading("Sampler envelope");
+            let ch=self.selected;
+            let mut cfg=self.settings[ch];
+            let mut changed=false;
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::Slider::new(&mut cfg.attack,0.0..=5.0).text("Attack s")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.decay,0.0..=5.0).text("Decay s")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.sustain,0.0..=1.0).text("Sustain")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.release,0.0..=5.0).text("Release s")).changed();
+            });
+            let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),90.0),egui::Sense::hover());
+            let total=cfg.attack+cfg.decay+cfg.release+1.0;
+            let x=|t:f32|r.left()+r.width()*t/total;
+            let y=|v:f32|r.bottom()-v*r.height();
+            let pts=vec![egui::pos2(x(0.0),y(0.0)),egui::pos2(x(cfg.attack),y(1.0)),egui::pos2(x(cfg.attack+cfg.decay),y(cfg.sustain)),egui::pos2(x(total-cfg.release),y(cfg.sustain)),egui::pos2(x(total),y(0.0))];
+            ui.painter().rect_filled(r,4.0,egui::Color32::from_gray(25));
+            ui.painter().add(egui::Shape::line(pts,egui::Stroke::new(2.0,egui::Color32::from_rgb(90,190,160))));
+            ui.horizontal(|ui| {
+                changed |= ui.add(egui::Slider::new(&mut cfg.start,0.0..=(cfg.end-0.001).max(0.0)).text("Start")).changed();
+                changed |= ui.add(egui::Slider::new(&mut cfg.end,(cfg.start+0.001).min(1.0)..=1.0).text("End")).changed();
+                changed |= ui.checkbox(&mut cfg.reverse,"Reverse").changed();
+                changed |= ui.checkbox(&mut cfg.looping,"Loop sample").changed();
+            });
+            if cfg.looping {
+                ui.horizontal(|ui| {
+                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_start,0.0..=(cfg.loop_end-0.001).max(0.0)).text("Loop start")).changed();
+                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_end,(cfg.loop_start+0.001).min(1.0)..=1.0).text("Loop end")).changed();
+                });
+            }
+            if changed && cfg.valid() && self.send(Command::Sampler(ch,cfg)) { self.settings[ch]=cfg; }
+            ui.heading("Sample waveform");
+            let ch=self.selected;
+            let (frames,rate)=self.info[ch];
+            ui.horizontal(|ui| {
+                if ui.add_enabled(rate>0,egui::Button::new("Preview")).clicked() { self.send(Command::Preview(ch)); }
+                if rate>0 { ui.label(format!("{:.3} s | {} Hz",frames as f64/rate as f64,rate)); }
+                let mut pitch=self.pitch[ch];
+                if ui.add(egui::DragValue::new(&mut pitch).range(-24.0..=24.0).speed(0.1).suffix(" st").prefix("Pitch ")).changed() && self.send(Command::Pitch(ch,pitch)) { self.pitch[ch]=pitch; }
+            });
+            let (rect,_) = ui.allocate_exact_size(egui::vec2(ui.available_width(),100.0),egui::Sense::hover());
+            let painter=ui.painter();
+            painter.rect_filled(rect,4.0,egui::Color32::from_rgb(18,22,28));
+            let wave=&self.waves[self.selected];
+            for (i,v) in wave.iter().enumerate() {
+                let x=rect.left()+rect.width()*(i as f32+0.5)/wave.len() as f32;
+                let h=v*rect.height()*0.45;
+                painter.line_segment([egui::pos2(x,rect.center().y-h),egui::pos2(x,rect.center().y+h)],egui::Stroke::new(1.5,egui::Color32::from_rgb(90,190,160)));
+            }
+        });
+    }
     fn send(&mut self, cmd: Command) -> bool {
         if self._stream.is_none() { return false; }
         if self.tx.push(cmd).is_err() { self.status = "Audio command queue full; retry".into(); false }
@@ -186,7 +320,7 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
-    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
+    fn save(&mut self,storage:&mut dyn eframe::Storage){eframe::set_value(storage,"workspace_v1",&Workspace{rack_docked:self.rack_docked,rack_compact:self.rack_compact,piano_max:self.piano_max,rack_pin:self.rack_pin,mixer_pin:self.mixer_pin,folder:self.folder.clone(),zoom:self.zoom,low:self.low_performance,browser:self.browser,rack:self.rack_open,piano:self.piano_open,mixer:self.mixer_open,synth:self.synth_open});}
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if self.last_backup.elapsed().as_secs()>=120{self.last_backup=std::time::Instant::now();if self.dirty(){let path=self.project_path.as_ref().map(|p|p.with_extension("autosave.flrust")).unwrap_or_else(recovery_path);if let Ok(bytes)=serde_json::to_vec(&self.project_data()){let tmp=path.with_extension("tmp");if let Err(e)=std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(&tmp,&path)){self.status=format!("Autosave failed: {e}");}}}}
@@ -284,136 +418,7 @@ impl eframe::App for Studio {
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
         let mut rack_open=self.rack_open;
-        if rack_open {egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).default_size([900.0,540.0]).show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui,|ui| {
-            ui.horizontal(|ui|{ui.checkbox(&mut self.rack_pin,"Lock position");if ui.button("Piano Roll (F7)").clicked(){self.piano_open=true;}ui.label(format!("{} / 32 channels",self.active.iter().filter(|&&v|v).count()));});
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("pattern_select").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{
-                    for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
-                });
-                for copy in [false,true] {
-                    if ui.add_enabled(self.bank.len()<16,egui::Button::new(if copy {"Duplicate"}else{"+ Pattern"})).clicked() && self.save_pattern(){
-                        let id=self.bank.len();let p=if copy {self.snapshot()}else{Pattern::default()};
-                        if self.send(Command::Store(id,Box::new(p))){self.bank.push(p);self.pattern_names.push(format!("Pattern {:02}",id+1));self.choose_pattern(id);}
-                    }
-                }
-                ui.text_edit_singleline(&mut self.pattern_names[self.pattern_id]);
-                if ui.button("Load drum kit").clicked() {
-                    for (ch,name) in ["Kick","Snare","Hi-Hat","Clap"].into_iter().enumerate() {
-                        if !self.active[ch] {
-                            if !self.send(Command::Active(ch,true)) { continue; }
-                            self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
-                        }
-                        let sample=drum(ch); let wave=waveform(&sample); let info=(sample.frames.len(),sample.rate);
-                        if self.send(Command::Load(ch,sample)) { self.drums[ch]=Some(ch);self.sample_paths[ch]=None; self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
-                    }
-                }
-                for n in [16,32,64] {
-                    if ui.selectable_label(self.steps==n,format!("{n} steps")).clicked() && self.send(Command::Steps(n)) { self.steps=n; }
-                }
-                if ui.button("+ Channel").clicked() {
-                    if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.drums[ch]=None;self.sample_paths[ch]=None; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
-                    }
-                }
-                if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
-                    let ch=self.selected;
-                    if self.send(Command::Active(ch,false)) { self.active[ch]=false; self.selected=self.active.iter().position(|v| *v).unwrap_or(0); }
-                }
-            });
-            ui.horizontal(|ui| { ui.label("Channel name"); ui.text_edit_singleline(&mut self.names[self.selected]); });
-            egui::ScrollArea::horizontal().show(ui, |ui| {
-            let current = self.meter.step.load(Ordering::Relaxed);
-            ui.horizontal(|ui| {
-                for (label, value) in [("L", &self.meter.left), ("R", &self.meter.right)] {
-                    ui.label(label);
-                    ui.add(egui::ProgressBar::new(f32::from_bits(value.load(Ordering::Relaxed))).desired_width(150.0));
-                }
-            });
-            for ch in 0..32 {
-                if !self.active[ch] { continue; }
-                ui.horizontal(|ui| {
-                    let target=ui.selectable_label(self.selected == ch, format!("{}",ch+1));
-                    if target.clicked(){self.selected=ch;}
-                    if let Some(path)=target.dnd_release_payload::<std::path::PathBuf>(){self.load_sample(ch,(*path).clone());}
-                    if ui.button(&self.names[ch]).clicked() { self.selected=ch;
-                        if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
-                            self.load_sample(ch,path);
-                        }
-                    }
-                    let m=!self.muted[ch]; let solo=!self.solo[ch];
-                    if ui.selectable_label(self.muted[ch],"M").clicked() && self.send(Command::Mute(ch,m)) { self.muted[ch]=m; }
-                    if ui.selectable_label(self.solo[ch],"S").clicked() && self.send(Command::Solo(ch,solo)) { self.solo[ch]=solo; }
-                    for step in 0..self.steps {
-                        let active=self.pattern[ch][step];
-                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(176,99,108) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(81,66,72) };
-                        if ui.add(egui::Button::new("").fill(color).min_size(egui::vec2(20.0,23.0))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
-                    }
-                    let mut gain=self.gain[ch];
-                    if knob(ui,&mut gain,0.0,1.0,"Vol") && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
-                    let mut pan=self.pan[ch];
-                    if knob(ui,&mut pan,-1.0,1.0,"Pan") && self.send(Command::Pan(ch,pan)) { self.pan[ch]=pan; }
-                });
-            }
-            });
-            ui.separator();
-            ui.label("Click a channel name to load a WAV file.");
-            ui.horizontal(|ui|{
-                let ch=self.selected;let mut bus=self.routing[ch];
-                egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
-                if bus!=self.routing[ch] && self.send(Command::Route(ch,bus)){self.routing[ch]=bus;}
-            });
-            if ui.button("Open FL Rust Synth").clicked(){self.synth_open=true;}
-            ui.separator();
-            ui.heading("Sampler envelope");
-            let ch=self.selected;
-            let mut cfg=self.settings[ch];
-            let mut changed=false;
-            ui.horizontal(|ui| {
-                changed |= ui.add(egui::Slider::new(&mut cfg.attack,0.0..=5.0).text("Attack s")).changed();
-                changed |= ui.add(egui::Slider::new(&mut cfg.decay,0.0..=5.0).text("Decay s")).changed();
-                changed |= ui.add(egui::Slider::new(&mut cfg.sustain,0.0..=1.0).text("Sustain")).changed();
-                changed |= ui.add(egui::Slider::new(&mut cfg.release,0.0..=5.0).text("Release s")).changed();
-            });
-            let (r,_)=ui.allocate_exact_size(egui::vec2(ui.available_width(),90.0),egui::Sense::hover());
-            let total=cfg.attack+cfg.decay+cfg.release+1.0;
-            let x=|t:f32|r.left()+r.width()*t/total;
-            let y=|v:f32|r.bottom()-v*r.height();
-            let pts=vec![egui::pos2(x(0.0),y(0.0)),egui::pos2(x(cfg.attack),y(1.0)),egui::pos2(x(cfg.attack+cfg.decay),y(cfg.sustain)),egui::pos2(x(total-cfg.release),y(cfg.sustain)),egui::pos2(x(total),y(0.0))];
-            ui.painter().rect_filled(r,4.0,egui::Color32::from_gray(25));
-            ui.painter().add(egui::Shape::line(pts,egui::Stroke::new(2.0,egui::Color32::from_rgb(90,190,160))));
-            ui.horizontal(|ui| {
-                changed |= ui.add(egui::Slider::new(&mut cfg.start,0.0..=(cfg.end-0.001).max(0.0)).text("Start")).changed();
-                changed |= ui.add(egui::Slider::new(&mut cfg.end,(cfg.start+0.001).min(1.0)..=1.0).text("End")).changed();
-                changed |= ui.checkbox(&mut cfg.reverse,"Reverse").changed();
-                changed |= ui.checkbox(&mut cfg.looping,"Loop sample").changed();
-            });
-            if cfg.looping {
-                ui.horizontal(|ui| {
-                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_start,0.0..=(cfg.loop_end-0.001).max(0.0)).text("Loop start")).changed();
-                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_end,(cfg.loop_start+0.001).min(1.0)..=1.0).text("Loop end")).changed();
-                });
-            }
-            if changed && cfg.valid() && self.send(Command::Sampler(ch,cfg)) { self.settings[ch]=cfg; }
-            ui.heading("Sample waveform");
-            let ch=self.selected;
-            let (frames,rate)=self.info[ch];
-            ui.horizontal(|ui| {
-                if ui.add_enabled(rate>0,egui::Button::new("Preview")).clicked() { self.send(Command::Preview(ch)); }
-                if rate>0 { ui.label(format!("{:.3} s | {} Hz",frames as f64/rate as f64,rate)); }
-                let mut pitch=self.pitch[ch];
-                if ui.add(egui::DragValue::new(&mut pitch).range(-24.0..=24.0).speed(0.1).suffix(" st").prefix("Pitch ")).changed() && self.send(Command::Pitch(ch,pitch)) { self.pitch[ch]=pitch; }
-            });
-            let (rect,_) = ui.allocate_exact_size(egui::vec2(ui.available_width(),100.0),egui::Sense::hover());
-            let painter=ui.painter();
-            painter.rect_filled(rect,4.0,egui::Color32::from_rgb(18,22,28));
-            let wave=&self.waves[self.selected];
-            for (i,v) in wave.iter().enumerate() {
-                let x=rect.left()+rect.width()*(i as f32+0.5)/wave.len() as f32;
-                let h=v*rect.height()*0.45;
-                painter.line_segment([egui::pos2(x,rect.center().y-h),egui::pos2(x,rect.center().y+h)],egui::Stroke::new(1.5,egui::Color32::from_rgb(90,190,160)));
-            }
-        });});}
+        if rack_open&&!self.rack_docked{egui::Window::new("Channel Rack").open(&mut rack_open).movable(!self.rack_pin).default_size([900.0,540.0]).show(ctx,|ui|self.rack_ui(ui));}
         self.rack_open=rack_open;
             let mut synth_open=self.synth_open;
             if synth_open {egui::Window::new("FL Rust Synth").open(&mut synth_open).default_width(500.0).show(ctx,|ui|{
@@ -520,6 +525,7 @@ impl eframe::App for Studio {
             ui.label(egui::RichText::new("Patterns").strong());
             for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
         });
+        if self.rack_open&&self.rack_docked{egui::TopBottomPanel::bottom("docked_channel_rack").resizable(true).default_height(260.0).min_height(100.0).show(ctx,|ui|{ui.horizontal(|ui|{ui.heading("Channel Rack");if ui.button("Close").clicked(){self.rack_open=false;}});self.rack_ui(ui);});}
         egui::CentralPanel::default().show(ctx,|ui|{
                 ui.label(egui::RichText::new("Playlist — Arrangement").strong());
                 ui.label("Click to place selected pattern; right-click to remove; drag to move.");
