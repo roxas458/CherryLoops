@@ -19,7 +19,7 @@ enum Command {
     Restore(Box<Engine>),
     Synth(usize,Option<Synth>),
     Effect(usize,usize,Fx,Option<Processor>),
-    Route(usize,usize), Mixer(usize,MixerStrip),
+    Send(usize,usize,f32), Direct(usize,bool), Route(usize,usize), Mixer(usize,MixerStrip),
     Store(usize,Box<Pattern>), SelectPattern(usize), Arrangement([Option<Clip>;128]), Song(bool),
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
     Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), BrowserPreview(Sample), StopBrowserPreview, Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
@@ -47,8 +47,8 @@ struct Workspace {#[serde(default="default_shortcuts")] shortcuts:[usize;4],#[se
 #[derive(serde::Serialize,serde::Deserialize)]
 struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
 #[derive(serde::Serialize,serde::Deserialize)]
-struct ProjectFile {#[serde(default)] tempo_map:Vec<tempo_map::TempoPoint>,#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
-struct Studio {shortcuts:[usize;4],audio_preferences:AudioPreferences,language_chosen:bool,reduced_motion:bool,russian:bool,settings_open:bool,settings_tab:usize,mixer_selected:usize,
+struct ProjectFile {#[serde(default)] sends:Vec<[f32;32]>,#[serde(default)] direct:Vec<bool>,#[serde(default)] tempo_map:Vec<tempo_map::TempoPoint>,#[serde(default)] drums:Vec<Option<usize>>,#[serde(default)] pitch:Vec<f32>,#[serde(default)] muted:Vec<bool>,#[serde(default)] solo:Vec<bool>,format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
+struct Studio {sends:[[f32;32];32],direct:[bool;32],shortcuts:[usize;4],audio_preferences:AudioPreferences,language_chosen:bool,reduced_motion:bool,russian:bool,settings_open:bool,settings_tab:usize,mixer_selected:usize,
     theme:usize,
     tempo_map:Vec<tempo_map::TempoPoint>,
     ghost_notes:bool,scale_mode:usize,scale_root:usize,quant_grid:usize,
@@ -98,7 +98,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { shortcuts:default_shortcuts(),audio_preferences,language_chosen:false,reduced_motion:false,russian:false,settings_open:false,settings_tab:2,mixer_selected:32,theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();10];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { sends:[[0.0;32];32],direct:[true;32],shortcuts:default_shortcuts(),audio_preferences,language_chosen:false,reduced_motion:false,russian:false,settings_open:false,settings_tab:2,mixer_selected:32,theme:0,tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();10];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -120,7 +120,7 @@ impl Studio {
     }
     fn project_data(&self)->ProjectFile{
         let patterns=self.bank.iter().enumerate().map(|(i,p)|{let p=if i==self.pattern_id{self.snapshot()}else{*p};ProjectPattern{steps:p.steps,triggers:p.triggers.iter().map(|r|r.to_vec()).collect(),notes:p.notes.iter().map(|r|r.iter().flatten().copied().collect()).collect()}}).collect();
-        ProjectFile{tempo_map:self.tempo_map.clone(),drums:self.drums.to_vec(),pitch:self.pitch.to_vec(),muted:self.muted.to_vec(),solo:self.solo.to_vec(),format_version:1,bpm:self.bpm,patterns,pattern_names:self.pattern_names.clone(),clips:self.clips.clone(),names:self.names.to_vec(),active:self.active.to_vec(),gain:self.gain.to_vec(),pan:self.pan.to_vec(),routing:self.routing.to_vec(),mixer:self.mixer.to_vec(),effects:self.effects.iter().map(|r|r.to_vec()).collect(),synths:self.synths.to_vec(),sampler:self.settings.to_vec(),sample_paths:self.sample_paths.to_vec()}
+        ProjectFile{sends:self.sends.to_vec(),direct:self.direct.to_vec(),tempo_map:self.tempo_map.clone(),drums:self.drums.to_vec(),pitch:self.pitch.to_vec(),muted:self.muted.to_vec(),solo:self.solo.to_vec(),format_version:1,bpm:self.bpm,patterns,pattern_names:self.pattern_names.clone(),clips:self.clips.clone(),names:self.names.to_vec(),active:self.active.to_vec(),gain:self.gain.to_vec(),pan:self.pan.to_vec(),routing:self.routing.to_vec(),mixer:self.mixer.to_vec(),effects:self.effects.iter().map(|r|r.to_vec()).collect(),synths:self.synths.to_vec(),sampler:self.settings.to_vec(),sample_paths:self.sample_paths.to_vec()}
     }
     fn save_project(&mut self,as_new:bool){
         let path=if as_new||self.project_path.is_none(){rfd::FileDialog::new().add_filter("FL Rust project",&["flrust"]).set_file_name("Untitled.flrust").save_file()}else{self.project_path.clone()};
@@ -133,7 +133,7 @@ impl Studio {
     fn confirm_replace(&self)->bool{!self.dirty()||rfd::MessageDialog::new().set_title("Unsaved project").set_description("Discard unsaved changes? Save your project first if needed.").set_buttons(rfd::MessageButtons::YesNo).show()==rfd::MessageDialogResult::Yes}
     fn new_project(&mut self){
         if !self.confirm_replace(){return;}
-        let p=ProjectFile{tempo_map:Vec::new(),format_version:1,drums:vec![None;32],pitch:vec![0.0;32],muted:vec![false;32],solo:vec![false;32],bpm:120.0,patterns:vec![ProjectPattern{steps:16,triggers:vec![vec![false;64];32],notes:vec![Vec::new();32]}],pattern_names:vec!["Pattern 01".into()],clips:Vec::new(),names:(1..=32).map(|i|format!("Channel {i}")).collect(),active:(0..32).map(|i|i<4).collect(),gain:vec![0.15;32],pan:vec![0.0;32],routing:(0..32).collect(),mixer:vec![MixerStrip::default();33],effects:vec![vec![Fx::default();10];33],synths:vec![None;32],sampler:vec![SamplerSettings::default();32],sample_paths:vec![None;32]};
+        let p=ProjectFile{sends:Vec::new(),direct:Vec::new(),tempo_map:Vec::new(),format_version:1,drums:vec![None;32],pitch:vec![0.0;32],muted:vec![false;32],solo:vec![false;32],bpm:120.0,patterns:vec![ProjectPattern{steps:16,triggers:vec![vec![false;64];32],notes:vec![Vec::new();32]}],pattern_names:vec!["Pattern 01".into()],clips:Vec::new(),names:(1..=32).map(|i|format!("Channel {i}")).collect(),active:(0..32).map(|i|i<4).collect(),gain:vec![0.15;32],pan:vec![0.0;32],routing:(0..32).collect(),mixer:vec![MixerStrip::default();33],effects:vec![vec![Fx::default();10];33],synths:vec![None;32],sampler:vec![SamplerSettings::default();32],sample_paths:vec![None;32]};
         match self.restore_project(p,std::path::Path::new("Untitled.flrust")){Ok(())=>{self.project_path=None;self.saved_snapshot=serde_json::to_vec(&self.project_data()).ok();self.status="New project".into();},Err(e)=>self.status=e}
     }
     fn open_project(&mut self){
@@ -154,6 +154,7 @@ impl Studio {
         let mut engine=Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed),p.bpm));
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t|(t.step,t.bpm)).collect()){return Err("Invalid tempo map".into());}
         let mut waves=std::array::from_fn(|_|Vec::new());let mut info=[(0,0);32];let mut missing=0;
+        restore_sends(&mut engine,&p)?;
         for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}engine.set_pitch(ch,p.pitch.get(ch).copied().unwrap_or(0.0));engine.set_mute(ch,p.muted.get(ch).copied().unwrap_or(false));engine.set_solo(ch,p.solo.get(ch).copied().unwrap_or(false));if let Some(kind)=p.drums.get(ch).copied().flatten(){let s=drum(kind);waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);}else if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{waves[ch]=waveform(&s);info[ch]=(s.frames.len(),s.rate);engine.set_sample(ch,s);},Err(_)=>missing+=1}}}}
         for row in &mut p.effects{row.resize(10,Fx::default());}
         for bus in 0..33{if !engine.set_mixer(bus,p.mixer[bus]){return Err("Invalid mixer".into());}for slot in 0..10{if !engine.set_fx(bus,slot,p.effects[bus][slot]){return Err("Invalid effect".into());}}}
@@ -161,7 +162,7 @@ impl Studio {
         let mut clips=[None;128];for (i,c) in p.clips.iter().enumerate(){clips[i]=Some(*c);}if !engine.set_arrangement(clips)||!engine.select_pattern(0){return Err("Invalid arrangement".into());}
         self.disconnect_midi();if !self.send(Command::Restore(engine)){return Err("Audio command queue unavailable".into());}
         self.tempo_map=p.tempo_map;self.bpm=p.bpm;self.bank=bank;self.pattern_names=p.pattern_names;self.pattern_id=0;self.steps=self.bank[0].steps;self.pattern=self.bank[0].triggers;self.notes=std::array::from_fn(|ch|self.bank[0].notes[ch].iter().flatten().copied().collect());self.clips=p.clips;
-        self.names=p.names.try_into().unwrap();self.active.copy_from_slice(&p.active);self.gain.copy_from_slice(&p.gain);self.pan.copy_from_slice(&p.pan);self.routing.copy_from_slice(&p.routing);self.mixer.copy_from_slice(&p.mixer);for bus in 0..33{self.effects[bus].copy_from_slice(&p.effects[bus]);}self.synths.copy_from_slice(&p.synths);self.settings.copy_from_slice(&p.sampler);self.sample_paths=p.sample_paths.try_into().unwrap();self.waves=waves;self.info=info;self.drums=std::array::from_fn(|i|p.drums.get(i).copied().flatten());self.pitch=std::array::from_fn(|i|p.pitch.get(i).copied().unwrap_or(0.0));self.muted=std::array::from_fn(|i|p.muted.get(i).copied().unwrap_or(false));self.solo=std::array::from_fn(|i|p.solo.get(i).copied().unwrap_or(false));self.song=false;self.looping=true;self.selected=self.active.iter().position(|v|*v).unwrap_or(0);self.undo.clear();self.redo.clear();self.multi.clear();self.note_selected=None;self.note_drag=None;self.clip_drag=None;self.status=format!("Project loaded; missing samples: {missing}");Ok(())
+        self.names=p.names.try_into().unwrap();self.active.copy_from_slice(&p.active);self.gain.copy_from_slice(&p.gain);self.pan.copy_from_slice(&p.pan);self.routing.copy_from_slice(&p.routing);self.sends=std::array::from_fn(|i|p.sends.get(i).copied().unwrap_or([0.0;32]));self.direct=std::array::from_fn(|i|p.direct.get(i).copied().unwrap_or(true));self.mixer.copy_from_slice(&p.mixer);for bus in 0..33{self.effects[bus].copy_from_slice(&p.effects[bus]);}self.synths.copy_from_slice(&p.synths);self.settings.copy_from_slice(&p.sampler);self.sample_paths=p.sample_paths.try_into().unwrap();self.waves=waves;self.info=info;self.drums=std::array::from_fn(|i|p.drums.get(i).copied().flatten());self.pitch=std::array::from_fn(|i|p.pitch.get(i).copied().unwrap_or(0.0));self.muted=std::array::from_fn(|i|p.muted.get(i).copied().unwrap_or(false));self.solo=std::array::from_fn(|i|p.solo.get(i).copied().unwrap_or(false));self.song=false;self.looping=true;self.selected=self.active.iter().position(|v|*v).unwrap_or(0);self.undo.clear();self.redo.clear();self.multi.clear();self.note_selected=None;self.note_drag=None;self.clip_drag=None;self.status=format!("Project loaded; missing samples: {missing}");Ok(())
     }
     fn snapshot(&self)->Pattern{
         let mut p=Pattern::default();p.steps=self.steps;p.triggers=self.pattern;
@@ -252,6 +253,7 @@ impl Studio {
         let mut engine=Box::new(Engine::new(meter.rate.load(Ordering::Relaxed),p.bpm));
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t|(t.step,t.bpm)).collect()){return Err("Invalid tempo map".into());}
         
+        restore_sends(&mut engine,&p)?;
         for ch in 0..32{engine.set_channel_active(ch,p.active[ch]);if !engine.route(ch,p.routing[ch]){return Err("Invalid routing".into());}if p.active[ch]{if !engine.set_gain(ch,p.gain[ch])||!engine.set_pan(ch,p.pan[ch])||!engine.set_sampler(ch,p.sampler[ch])||!engine.set_synth(ch,p.synths[ch]){return Err("Invalid channel parameters".into());}engine.set_pitch(ch,p.pitch.get(ch).copied().unwrap_or(0.0));engine.set_mute(ch,p.muted.get(ch).copied().unwrap_or(false));engine.set_solo(ch,p.solo.get(ch).copied().unwrap_or(false));if let Some(kind)=p.drums.get(ch).copied().flatten(){let s=drum(kind);engine.set_sample(ch,s);}else if let Some(file)=&p.sample_paths[ch]{let resolved=if file.is_absolute(){file.clone()}else{path.parent().unwrap_or(std::path::Path::new(".")).join(file)};match Sample::load(&resolved){Ok(s)=>{engine.set_sample(ch,s);},Err(e)=>return Err(format!("Sample reload failed: {e}"))}}}}
         for row in &mut p.effects{row.resize(10,Fx::default());}
         for bus in 0..33{if !engine.set_mixer(bus,p.mixer[bus]){return Err("Invalid mixer".into());}for slot in 0..10{if !engine.set_fx(bus,slot,p.effects[bus][slot]){return Err("Invalid effect".into());}}}
@@ -282,6 +284,7 @@ impl Studio {
         });self.settings_open=open;
     }
     fn mixer_ui(&mut self,ui:&mut egui::Ui){
+        self.send_controls(ui);
         let ru=self.russian;
         ui.horizontal(|ui|{ui.label(tr(ru,"Mixer","Микшер"));ui.checkbox(&mut self.mixer_docked,tr(ru,"Dock","Закрепить"));ui.checkbox(&mut self.mixer_pin,tr(ru,"Lock","Фиксация"));});
         ui.separator();
@@ -858,7 +861,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
                 Command::BrowserPreview(sample)=>{if let Some(old)=preview.replace(sample){let _=retired.push(Retired::Sample(old));}preview_pos=0.0;},
                 Command::StopBrowserPreview=>{if let Some(old)=preview.take(){let _=retired.push(Retired::Sample(old));}},
                 Command::Restore(next)=>{let old=std::mem::replace(&mut engine,next);let _=retired.push(Retired::Engine(old));},
-                Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f,p)=>{if let Some(old)=engine.swap_fx(b,s,f,p){let _=retired.push(Retired::Effect(old));}}, Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
+                Command::Synth(c,s)=>{engine.set_synth(c,s);}, Command::Effect(b,s,f,p)=>{if let Some(old)=engine.swap_fx(b,s,f,p){let _=retired.push(Retired::Effect(old));}}, Command::Send(i,j,g)=>{engine.set_send(i,j,g);},Command::Direct(i,v)=>{engine.set_direct(i,v);},Command::Route(c,b)=>{engine.route(c,b);}, Command::Mixer(b,s)=>{engine.set_mixer(b,s);}, Command::Store(i,p)=>{engine.store_pattern(i,*p);}, Command::SelectPattern(i)=>{engine.select_pattern(i);}, Command::Arrangement(c)=>{engine.set_arrangement(c);}, Command::Song(v)=>engine.set_song(v),
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(Retired::Sample(old));}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
@@ -990,3 +993,26 @@ fn routing_cable(ui:&mut egui::Ui){
 
 fn default_shortcuts()->[usize;4]{[4,5,6,8]}
 fn shortcut_key(i:usize)->egui::Key{[egui::Key::F1,egui::Key::F2,egui::Key::F3,egui::Key::F4,egui::Key::F5,egui::Key::F6,egui::Key::F7,egui::Key::F8,egui::Key::F9,egui::Key::F10,egui::Key::F11,egui::Key::F12][i.min(11)]}
+
+fn restore_sends(engine:&mut Engine,p:&ProjectFile)->Result<(),String>{
+ if (!p.sends.is_empty()&&p.sends.len()!=32)||(!p.direct.is_empty()&&p.direct.len()!=32){return Err("Invalid mixer graph".into());}
+ for (i,row) in p.sends.iter().enumerate(){for (j,&g) in row.iter().enumerate(){if g!=0.0&&!engine.set_send(i,j,g){return Err("Invalid mixer graph".into());}}}
+ for (i,&v) in p.direct.iter().enumerate(){engine.set_direct(i,v);}Ok(())
+}
+impl Studio{
+ fn send_controls(&mut self,ui:&mut egui::Ui){
+ let ru=self.russian;let from=self.mixer_selected;if from>=32{return;}
+ ui.collapsing(tr(ru,"Mixer sends","Посылы микшера"),|ui|{
+ let mut direct=self.direct[from];if ui.checkbox(&mut direct,tr(ru,"Direct to Master","Выход на мастер")).changed()&&self.send(Command::Direct(from,direct)){self.direct[from]=direct;}
+ egui::ScrollArea::vertical().id_salt("send_controls").max_height(120.0).show(ui,|ui|{
+ for to in 0..32{if to==from{continue;}ui.horizontal(|ui|{
+ let old=self.sends[from][to];let mut gain=old;let mut enabled=old>0.0;
+ if ui.checkbox(&mut enabled,format!("{} {}",tr(ru,"Insert","Канал"),to+1)).changed(){gain=if enabled{1.0}else{0.0};}
+ if enabled{routing_cable(ui);ui.add(egui::Slider::new(&mut gain,0.0..=1.0).show_value(true));}
+ if gain!=old{let mut seen=0u32;let mut pending=1u32<<to;while pending!=0{let k=pending.trailing_zeros() as usize;pending&=pending-1;if seen&(1u32<<k)!=0{continue;}seen|=1u32<<k;for j in 0..32{if self.sends[k][j]>0.0&&seen&(1u32<<j)==0{pending|=1u32<<j;}}}
+ if gain>0.0&&seen&(1u32<<from)!=0{self.status=tr(ru,"Routing cycle rejected","Циклическое соединение отклонено").into();}else if self.send(Command::Send(from,to,gain)){self.sends[from][to]=gain;}
+ }
+ });}
+ });});
+ }
+}

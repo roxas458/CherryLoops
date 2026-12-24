@@ -38,7 +38,7 @@ pub struct Engine {
     tempo_map:Vec<(usize,f64)>,base_bpm:f64,
     synths:[Option<synth::Synth>;32],last_pitch:[f64;32],
     fx:[[effects::Fx;10];33], processors:Vec<effects::Processor>,
-    sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
+    direct:[bool;32],sends:[[f32;32];32], send_order:[usize;32], send_masks:[u32;32],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
     patterns: Box<[Pattern]>,
@@ -78,7 +78,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -134,6 +134,7 @@ impl Engine {
     }
     pub fn set_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx)->bool{if bus>=33||slot>=10||!(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return false;}if self.fx[bus][slot].kind!=fx.kind{self.processors[bus*10+slot]=effects::Processor::with_buffer(self.sample_rate as u32,matches!(fx.kind,effects::Kind::Delay|effects::Kind::Reverb));}self.fx[bus][slot]=fx;true}
     pub fn swap_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx,processor:Option<effects::Processor>)->Option<effects::Processor>{if bus>=33||slot>=10{return processor;}if !(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return processor;}let old=if self.fx[bus][slot].kind!=fx.kind{let Some(p)=processor else{return None;};Some(std::mem::replace(&mut self.processors[bus*10+slot],p))}else{processor};self.fx[bus][slot]=fx;old}
+    pub fn set_direct(&mut self,bus:usize,enabled:bool)->bool{if bus>=32{return false;}self.direct[bus]=enabled;true}
     pub fn set_send(&mut self,from:usize,to:usize,gain:f32)->bool {
         if from>=32||to>=32||from==to||!(0.0..=1.0).contains(&gain){return false;}
         let mut masks=self.send_masks; if gain==0.0{masks[from]&=!(1u32<<to);}else{masks[from]|=1u32<<to;}
@@ -322,7 +323,7 @@ impl Engine {
         }
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
         let mut mix=[0.0;2];let solo=self.mixer[..32].iter().any(|s|s.solo);
-        for i in self.send_order{let f=self.process_bus(i,if solo&&!self.mixer[i].solo{[0.0;2]}else{buses[i]});mix[0]+=f[0];mix[1]+=f[1];let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let gain=self.sends[i][j];buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
+        for i in self.send_order{let f=self.process_bus(i,if solo&&!self.mixer[i].solo{[0.0;2]}else{buses[i]});if self.direct[i]{mix[0]+=f[0];mix[1]+=f[1];}let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let gain=self.sends[i][j];buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
         self.process_bus(32,mix).map(|x|x.clamp(-1.0,1.0))
     }
     pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
