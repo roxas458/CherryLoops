@@ -178,9 +178,8 @@ impl eframe::App for Studio {
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
                 let mut load = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for path in &self.files {
-                        if !path.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains(&self.search.to_lowercase()) { continue; }
-                        if ui.button(path.file_name().unwrap_or_default().to_string_lossy()).clicked() { load=Some(path.clone()); }
+                    if let Some(root)=&self.folder {
+                        browser_tree(ui,root,&self.search,0,&mut load);
                     }
                 });
                 if let Some(path)=load { self.load_sample(self.selected,path); }
@@ -237,7 +236,9 @@ impl eframe::App for Studio {
             for ch in 0..32 {
                 if !self.active[ch] { continue; }
                 ui.horizontal(|ui| {
-                    if ui.selectable_label(self.selected == ch, format!("{}",ch+1)).clicked() { self.selected=ch; }
+                    let target=ui.selectable_label(self.selected == ch, format!("{}",ch+1));
+                    if target.clicked(){self.selected=ch;}
+                    if let Some(path)=target.dnd_release_payload::<std::path::PathBuf>(){self.load_sample(ch,(*path).clone());}
                     if ui.button(&self.names[ch]).clicked() { self.selected=ch;
                         if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
                             self.load_sample(ch,path);
@@ -248,8 +249,8 @@ impl eframe::App for Studio {
                     if ui.selectable_label(self.solo[ch],"S").clicked() && self.send(Command::Solo(ch,solo)) { self.solo[ch]=solo; }
                     for step in 0..self.steps {
                         let active=self.pattern[ch][step];
-                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(90,170,110) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_gray(80) };
-                        if ui.add(egui::Button::new(format!("{}",step+1)).fill(color).min_size(egui::vec2(24.0,26.0))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
+                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(176,99,108) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(81,66,72) };
+                        if ui.add(egui::Button::new("").fill(color).min_size(egui::vec2(20.0,23.0))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
                     }
                     let mut gain=self.gain[ch];
                     if knob(ui,&mut gain,0.0,1.0,"Vol") && self.send(Command::Gain(ch,gain)) { self.gain[ch]=gain; }
@@ -629,4 +630,15 @@ fn knob(ui:&mut egui::Ui,value:&mut f32,min:f32,max:f32,label:&str)->bool {
     painter.line_segment([center,center+egui::vec2(angle.cos(),angle.sin())*11.0],egui::Stroke::new(2.0,egui::Color32::from_rgb(90,190,160)));
     painter.text(rect.center_bottom(),egui::Align2::CENTER_BOTTOM,format!("{label} {:.2}",*value),egui::FontId::proportional(10.0),egui::Color32::LIGHT_GRAY);
     *value!=old
+}
+
+fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>){
+ if depth>16{return;}
+ let Ok(entries)=std::fs::read_dir(root) else {ui.weak("Folder unavailable");return;};
+ let mut entries:Vec<_>=entries.filter_map(Result::ok).collect();entries.sort_by_key(|e|(!e.file_type().map(|t|t.is_dir()).unwrap_or(false),e.file_name()));
+ for entry in entries.into_iter().take(2000){let path=entry.path();let name=entry.file_name().to_string_lossy().into_owned();let Ok(kind)=entry.file_type() else{continue;};
+ if kind.is_dir(){egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(&path).show(ui,|ui|browser_tree(ui,&path,search,depth+1,load));}
+ else if kind.is_file()&&path.extension().is_some_and(|e|e.eq_ignore_ascii_case("wav"))&&name.to_lowercase().contains(&search.to_lowercase()){
+ let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*load=Some(path.clone());}response.dnd_set_drag_payload(path);
+ }}
 }
