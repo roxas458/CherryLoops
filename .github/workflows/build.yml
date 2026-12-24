@@ -1,6 +1,8 @@
 name: FL Rust Studio native build
 on:
   workflow_dispatch:
+  push:
+    branches: ['feature/0.5.0-professional-ui']
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

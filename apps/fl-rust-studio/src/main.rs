@@ -63,7 +63,7 @@ struct Studio {
     synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
-    playlist:bool, song:bool, bank:Vec<Pattern>, pattern_names:Vec<String>, pattern_id:usize, clips:Vec<Clip>, timeline_zoom:f32, clip_drag:Option<(usize,Clip)>,
+    playlist:bool, song:bool, bank:Vec<Pattern>, pattern_names:Vec<String>, pattern_id:usize, clips:Vec<Clip>, timeline_zoom:f32, playlist_snap:usize, clip_drag:Option<(usize,Clip)>,
     group_drag:Option<(usize,Vec<PianoNote>,Vec<usize>)>,multi:Vec<usize>,multi_channel:usize,selection_origin:Option<egui::Pos2>,note_selected:Option<(usize,usize)>, note_drag:Option<(usize,usize,PianoNote,bool)>, piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
     settings: [SamplerSettings;32],
     waves: [Vec<f32>;32],
@@ -93,7 +93,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { tempo_map:Vec::new(),ghost_notes:false,scale_mode:0,scale_root:0,quant_grid:4,midi_latency_ms:0.0,midi_clock_follow:false,midi_clock_last:None,midi_clock_interval:0.0,midi_clock_count:0,midi_sustain:[false;16],midi_deferred:Vec::new(),midi_route:std::array::from_fn(|i|i),midi_fixed_route:false,midi_connection:None,midi_rx:None,midi_filter:0,midi_record:false,midi_held:std::collections::HashMap::new(),resources:sysinfo::System::new(),resource_at:std::time::Instant::now(),cpu_percent:0.0,ram_bytes:0,browser_cache:BrowserCache::new(),mixer_docked:false,piano_docked:false,workspace_tab:0,rack_docked:false,rack_compact:false,piano_offset:0,piano_max:false,rack_pin:false,mixer_pin:false,saved_snapshot:None,last_backup:std::time::Instant::now(),drums:[None;32],project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,playlist_snap:4,clip_drag:None,group_drag:None,multi:Vec::new(),multi_channel:0,selection_origin:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -402,7 +402,7 @@ impl Studio {
             ui.horizontal(|ui|{ui.checkbox(&mut self.rack_docked,"Dock");ui.checkbox(&mut self.rack_compact,"Compact");if !self.rack_docked{ui.checkbox(&mut self.rack_pin,"Lock position");}if ui.button("Piano Roll (F7)").clicked(){self.piano_open=true;}ui.label(format!("{} / 32 channels",self.active.iter().filter(|&&v|v).count()));});
             ui.horizontal_wrapped(|ui| {
                 egui::ComboBox::from_id_salt("pattern_select").selected_text(&self.pattern_names[self.pattern_id]).show_ui(ui,|ui|{
-                    for i in 0..self.bank.len(){if ui.selectable_label(i==self.pattern_id,&self.pattern_names[i]).clicked(){self.choose_pattern(i);}}
+                    egui::ScrollArea::vertical().show(ui,|ui|{for i in 0..self.bank.len(){let response=ui.selectable_label(i==self.pattern_id,format!("▸ {}",self.pattern_names[i]));if response.clicked(){self.choose_pattern(i);}response.context_menu(|ui|{if ui.button("Select pattern").clicked(){self.choose_pattern(i);ui.close_menu();}ui.label("Rename pattern");ui.text_edit_singleline(&mut self.pattern_names[i]);});}});
                 });
                 for copy in [false,true] {
                     if ui.add_enabled(self.bank.len()<64,egui::Button::new(if copy {"Duplicate"}else{"+ Pattern"})).clicked() && self.save_pattern(){
@@ -719,8 +719,7 @@ impl eframe::App for Studio {
             ui.horizontal(|ui|{ui.selectable_value(&mut self.workspace_tab,0,"Playlist");if self.piano_open&&self.piano_docked{ui.selectable_value(&mut self.workspace_tab,1,"Piano Roll");}if self.mixer_open&&self.mixer_docked{ui.selectable_value(&mut self.workspace_tab,2,"Mixer");}});
             if self.workspace_tab==1&&self.piano_open&&self.piano_docked{self.piano_ui(ui);return;}if self.workspace_tab==2&&self.mixer_open&&self.mixer_docked{self.mixer_ui(ui);return;}self.workspace_tab=0;
                 ui.label(egui::RichText::new("Playlist — Arrangement").strong());
-                ui.label(egui::RichText::new("Draw / Move").small()).on_hover_text("Click to place selected pattern; right-click to remove; drag to move.");
-                ui.add(egui::Slider::new(&mut self.timeline_zoom,4.0..=32.0).text("Timeline zoom"));
+                ui.horizontal_wrapped(|ui| {ui.label("Draw / Move").on_hover_text("Click to place; right-click to remove; drag to move.");egui::ComboBox::from_id_salt("playlist_snap").selected_text(format!("Snap: {}",self.playlist_snap)).show_ui(ui,|ui|{for (n,label) in [(1,"Step"),(4,"Beat"),(16,"Bar")]{ui.selectable_value(&mut self.playlist_snap,n,label);}});ui.add(egui::Slider::new(&mut self.timeline_zoom,2.0..=32.0).text("Zoom"));if ui.button("Reset zoom").clicked(){self.timeline_zoom=12.0;}});
                 egui::ScrollArea::both().show(ui,|ui|{
                     let w=self.timeline_zoom;let h=40.0;
                     let (ruler,_)=ui.allocate_exact_size(egui::vec2(80.0+4096.0*w,18.0),egui::Sense::hover());for bar in 0..256{if ruler.left()+80.0+bar as f32*16.0*w<ui.clip_rect().left()-16.0*w||ruler.left()+80.0+bar as f32*16.0*w>ui.clip_rect().right(){continue;}ui.painter().text(egui::pos2(ruler.left()+80.0+bar as f32*16.0*w,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
@@ -730,7 +729,7 @@ impl eframe::App for Studio {
                     for t in 0..128 {
                         let y=r.top()+t as f32*h;
                         if y+h<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
-                        p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
+                        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(79.0,h-1.0)),0.0,egui::Color32::from_rgb(46,54,57));p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
                         for bar in ui::visible_bars(r.left()+80.0,16.0*w,ui.clip_rect()) {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_rgb(if bar%2==0{34}else{39},if bar%2==0{42}else{47},if bar%2==0{45}else{50}));}
                     }
                     for step in ui::visible_steps(r.left()+80.0,w,ui.clip_rect()) {let x=r.left()+80.0+step as f32*w;if x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
@@ -738,7 +737,7 @@ impl eframe::App for Studio {
                         let len=if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps};
                         let rect=egui::Rect::from_min_size(egui::pos2(r.left()+80.0+c.start as f32*w,r.top()+c.track as f32*h),egui::vec2(len as f32*w-2.0,h-3.0));
                         if !rect.intersects(ui.clip_rect()){continue;}
-                        p.rect_filled(rect,3.0,egui::Color32::from_rgb(153,64,87));
+                        p.rect_filled(rect,2.0,egui::Color32::from_rgb(67,100,92));p.rect_filled(egui::Rect::from_min_size(rect.min,egui::vec2(rect.width(),14.0)),2.0,egui::Color32::from_rgb(89,126,113));
                         p.text(rect.left_top()+egui::vec2(4.0,8.0),egui::Align2::LEFT_CENTER,&self.pattern_names[c.pattern],egui::FontId::proportional(12.0),egui::Color32::WHITE);
                         for ch in 0..32 {let live=c.pattern==self.pattern_id;let notes=self.notes[ch].iter().filter(|_|live).chain(self.bank[c.pattern].notes[ch].iter().flatten().filter(|_|!live));for n in notes{let x=rect.left()+n.step as f32*w;let y=rect.bottom()-4.0-(n.key%24) as f32*0.7;p.line_segment([egui::pos2(x,y),egui::pos2((x+n.length as f32*w).min(rect.right()),y)],egui::Stroke::new(1.0,egui::Color32::LIGHT_GREEN));}}
                     }
@@ -749,9 +748,9 @@ impl eframe::App for Studio {
                         let hit=|step:usize,track:usize|self.clips.iter().rposition(|c|c.track==track && step>=c.start && step<c.start+if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps});
                         let mut clips=self.clips.clone();
                         if pos.x>=r.left()+80.0 && response.secondary_clicked(){if let Some(i)=hit(step,track){clips.remove(i);self.commit_clips(clips.clone());}}
-                        else if pos.x>=r.left()+80.0 && response.clicked() && clips.len()<128 && hit(step,track).is_none(){clips.push(Clip{pattern:self.pattern_id,start:step/4*4,track});self.commit_clips(clips.clone());}
+                        else if pos.x>=r.left()+80.0 && response.clicked() && clips.len()<128 && hit(step,track).is_none(){clips.push(Clip{pattern:self.pattern_id,start:step/self.playlist_snap*self.playlist_snap,track});self.commit_clips(clips.clone());}
                         else if response.drag_started(){let (s,t)=locate(pos-response.drag_delta());if let Some(i)=hit(s,t){self.clip_drag=Some((i,clips[i]));}}
-                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let dx=(response.drag_delta().x/w/4.0).round() as i32*4;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,252) as usize;clips[i].track=(c.track as i32+dy).clamp(0,127) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
+                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let snap=self.playlist_snap as i32;let dx=(response.drag_delta().x/w/snap as f32).round() as i32*snap;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,255-(255%snap)) as usize;clips[i].track=(c.track as i32+dy).clamp(0,127) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
                     }
                     if response.drag_stopped(){self.clip_drag=None;}
                 });
