@@ -26,7 +26,10 @@ fn main() -> eframe::Result {
         Ok(Box::new(Studio::new()))
     }))
 }
+#[derive(Clone,Copy)]
+struct PianoNote { key:u8, step:usize, length:usize, velocity:f32 }
 struct Studio {
+    piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
     settings: [SamplerSettings;32],
     waves: [Vec<f32>;32],
     info: [(usize,u32);32], pitch: [f32;32], search: String,
@@ -55,7 +58,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -133,6 +136,7 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Channel Rack");
+            if ui.button("Piano Roll").clicked() { self.piano_open=true; }
             ui.horizontal(|ui| {
                 ui.label("PATTERN 01");
                 if ui.button("Load drum kit").clicked() {
@@ -150,7 +154,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
@@ -216,6 +220,12 @@ impl eframe::App for Studio {
                 changed |= ui.checkbox(&mut cfg.reverse,"Reverse").changed();
                 changed |= ui.checkbox(&mut cfg.looping,"Loop sample").changed();
             });
+            if cfg.looping {
+                ui.horizontal(|ui| {
+                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_start,0.0..=(cfg.loop_end-0.001).max(0.0)).text("Loop start")).changed();
+                    changed |= ui.add(egui::Slider::new(&mut cfg.loop_end,(cfg.loop_start+0.001).min(1.0)..=1.0).text("Loop end")).changed();
+                });
+            }
             if changed && cfg.valid() && self.send(Command::Sampler(ch,cfg)) { self.settings[ch]=cfg; }
             ui.heading("Sample waveform");
             let ch=self.selected;
@@ -236,6 +246,48 @@ impl eframe::App for Studio {
                 painter.line_segment([egui::pos2(x,rect.center().y-h),egui::pos2(x,rect.center().y+h)],egui::Stroke::new(1.5,egui::Color32::from_rgb(90,190,160)));
             }
         });
+        let mut open=self.piano_open;
+        if open {
+            egui::Window::new("Piano Roll").open(&mut open).default_size([900.0,480.0]).show(ctx,|ui|{
+                let ch=self.selected;
+                ui.label(format!("Channel: {}",self.names[ch]));
+                ui.horizontal(|ui|{
+                    ui.add(egui::Slider::new(&mut self.note_length,1..=16).text("Length (steps)"));
+                    ui.add(egui::Slider::new(&mut self.note_velocity,0.0..=1.0).text("Velocity"));
+                });
+                egui::ScrollArea::both().show(ui,|ui|{
+                    let cell=egui::vec2(24.0,20.0);
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,36.0*cell.y),egui::Sense::click());
+                    let p=ui.painter();
+                    for row in 0..36 {
+                        let key=83-row as u8;
+                        let y=r.top()+row as f32*cell.y;
+                        let black=[1,3,6,8,10].contains(&(key%12));
+                        let color=if black {egui::Color32::from_gray(45)} else {egui::Color32::from_gray(72)};
+                        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(62.0,cell.y-1.0)),0.0,color);
+                        p.text(egui::pos2(r.left()+4.0,y+10.0),egui::Align2::LEFT_CENTER,format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(key%12) as usize],key/12-1),egui::FontId::proportional(11.0),egui::Color32::WHITE);
+                        for step in 0..self.steps {
+                            let x=r.left()+64.0+step as f32*cell.x;
+                            p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if step/4%2==0 {32} else {40}));
+                        }
+                    }
+                    for n in &self.notes[ch] {
+                        if !(48..=83).contains(&n.key) || n.step>=self.steps {continue;}
+                        let pos=egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(83-n.key) as f32*cell.y);
+                        p.rect_filled(egui::Rect::from_min_size(pos,egui::vec2(n.length.min(self.steps-n.step) as f32*cell.x-1.0,cell.y-2.0)),2.0,egui::Color32::from_rgb(50,(90.0+130.0*n.velocity) as u8,130));
+                    }
+                    if let Some(pos)=response.interact_pointer_pos() {
+                        if pos.x>=r.left()+64.0 && r.contains(pos) {
+                            let step=((pos.x-r.left()-64.0)/cell.x) as usize;
+                            let key=83-((pos.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                            if response.secondary_clicked() {self.notes[ch].retain(|n| !(n.key==key && step>=n.step && step<n.step+n.length));}
+                            else if response.clicked() && step<self.steps {self.notes[ch].push(PianoNote{key,step,length:self.note_length.min(self.steps-step),velocity:self.note_velocity});}
+                        }
+                    }
+                });
+            });
+        }
+        self.piano_open=open;
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
