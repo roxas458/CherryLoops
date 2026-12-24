@@ -242,9 +242,9 @@ impl Studio {
     fn commit_notes(&mut self,ch:usize,notes:Vec<PianoNote>){
         let mut packed=[None;128];
         for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}
-        if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if self.group_drag.as_ref().is_none_or(|(_,original,_)|*original==old){self.undo.push((self.pattern_id,ch,old));}if self.undo.len()>128{self.undo.remove(0);}self.redo.clear();}
+        if notes!=self.notes[ch] && self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if self.group_drag.as_ref().is_none_or(|(_,original,_)|*original==old){self.record_routing(RoutingEdit::Notes(self.pattern_id,ch,old,self.notes[ch].clone()));}self.routing_redo.clear();}
     }
-    fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
+    fn history(&mut self,redo:bool){self.routing_history(redo);}
     fn apply_audio_preferences(&mut self)->Result<(),String>{
         let mut p=self.project_data();
         let path=self.project_path.clone().unwrap_or_else(||std::path::PathBuf::from("Untitled.flrust"));
@@ -1044,12 +1044,12 @@ impl Studio{
 }
 
 #[derive(Clone)]
-enum RoutingEdit{Name(usize,String,String),Color(usize,[u8;3],[u8;3]),Group(usize,u8,u8),Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
+enum RoutingEdit{Notes(usize,usize,Vec<PianoNote>,Vec<PianoNote>),Name(usize,String,String),Color(usize,[u8;3],[u8;3]),Group(usize,u8,u8),Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
 impl Studio{
  fn record_routing(&mut self,e:RoutingEdit){if self.routing_undo.len()>=256{self.routing_undo.remove(0);}self.routing_undo.push(e);self.routing_redo.clear();}
  fn routing_history(&mut self,redo:bool){
  let edit=if redo{self.routing_redo.last()}else{self.routing_undo.last()}.cloned();let Some(e)=edit else{return;};
- let ok=match e.clone(){RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
+ let ok=match e.clone(){RoutingEdit::Notes(id,ch,old,new)=>{if id!=self.pattern_id{self.status="Select the edited pattern before undo/redo".into();false}else{let notes=if redo{new}else{old};let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;self.note_selected=None;true}else{false}}},RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
  if ok{if redo{self.routing_redo.pop();self.routing_undo.push(e);}else{self.routing_undo.pop();self.routing_redo.push(e);}}
  }
 }
