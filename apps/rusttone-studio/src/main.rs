@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
-use cherry_audio::synth::{Synth,Wave};
+use cherry_audio::synth::{Synth,Wave,Filter};
 use cherry_audio::effects::{Fx,Kind};
 use cherry_audio::{Engine, MixerStrip, Pattern, Clip, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
@@ -264,6 +264,15 @@ impl eframe::App for Studio {
                 ui.horizontal_wrapped(|ui|{
                     for i in 0..2{egui::ComboBox::from_id_salt(("osc",i)).selected_text(format!("OSC {}: {:?}",i+1,synth.waves[i])).show_ui(ui,|ui|{for w in [Wave::Sine,Wave::Triangle,Wave::Saw,Wave::Square]{ui.selectable_value(&mut synth.waves[i],w,format!("{:?}",w));}});}
                     ui.add(egui::Slider::new(&mut synth.mix,0.0..=1.0).text("OSC mix"));
+                    for i in 0..2 {
+                        ui.add(egui::Slider::new(&mut synth.tune[i],-24.0..=24.0).text(format!("OSC {} semitones",i+1)));
+                        ui.add(egui::Slider::new(&mut synth.gain[i],0.0..=1.0).text(format!("OSC {} gain",i+1)));
+                    }
+                    egui::ComboBox::from_id_salt("synth_filter").selected_text(format!("{:?}",synth.filter)).show_ui(ui,|ui|{
+                        for mode in [Filter::Off,Filter::LowPass,Filter::HighPass,Filter::BandPass]{ui.selectable_value(&mut synth.filter,mode,format!("{:?}",mode));}
+                    });
+                    ui.add(egui::Slider::new(&mut synth.cutoff,20.0..=20000.0).logarithmic(true).text("Cutoff Hz"));
+                    ui.add(egui::Slider::new(&mut synth.resonance,0.5..=10.0).text("Resonance Q"));
                     ui.add(egui::Slider::new(&mut synth.noise,0.0..=1.0).text("Noise"));
                 });
                 ui.horizontal_wrapped(|ui|{
