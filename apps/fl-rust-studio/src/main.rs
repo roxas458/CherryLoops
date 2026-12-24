@@ -312,12 +312,16 @@ impl Studio {
                 let offset=self.piano_offset as f32*cell.x;
                 let grid_height=(ui.available_height()-132.0).max(100.0);
                 egui::ScrollArea::vertical().id_salt("piano_vertical").max_height(grid_height).show(ui,|ui|{
-                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),20.0),egui::Sense::hover());
-                    for step in (0..self.steps).step_by(4){ui.painter().text(egui::pos2(ruler.left()+64.0-offset+step as f32*cell.x,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}.{}",step/16+1,step%16/4+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    ui.allocate_space(egui::vec2(80.0+4096.0*w,18.0));
                     let (r,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),88.0*cell.y),egui::Sense::click_and_drag());
                     let grid_clip=egui::Rect::from_min_max(egui::pos2(r.left()+64.0,r.top()),r.max).intersect(ui.clip_rect());
                     let grid_p=ui.painter().with_clip_rect(grid_clip);
-                    let p=ui.painter();
+                    let viewport=ui.clip_rect();
+                    let header_x=r.left().max(viewport.left());
+                    let ruler_y=(r.top()-18.0).max(viewport.top());
+                    let body_clip=egui::Rect::from_min_max(egui::pos2(header_x+80.0,ruler_y+18.0),viewport.max);
+                    let painter=ui.painter().with_clip_rect(body_clip);
+                    let p=&painter;
                     for row in 0..88 {
                         let key=108-row as u8;
                         let y=r.top()+row as f32*cell.y;
@@ -732,7 +736,7 @@ impl eframe::App for Studio {
                     for t in 0..128 {
                         let y=r.top()+t as f32*h;
                         if y+h<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
-                        p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(79.0,h-1.0)),0.0,egui::Color32::from_rgb(46,54,57));p.text(egui::pos2(r.left()+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);
+                        
                         for bar in ui::visible_bars(r.left()+80.0,16.0*w,ui.clip_rect()) {p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+80.0+bar as f32*16.0*w,y),egui::vec2(16.0*w-1.0,h-1.0)),0.0,egui::Color32::from_rgb(if bar%2==0{34}else{39},if bar%2==0{42}else{47},if bar%2==0{45}else{50}));}
                     }
                     for step in ui::visible_steps(r.left()+80.0,w,ui.clip_rect()) {let x=r.left()+80.0+step as f32*w;if x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(if step%16==0{1.5}else{0.5},egui::Color32::from_gray(19)));}
@@ -745,15 +749,23 @@ impl eframe::App for Studio {
                         for ch in 0..32 {let live=c.pattern==self.pattern_id;let notes=self.notes[ch].iter().filter(|_|live).chain(self.bank[c.pattern].notes[ch].iter().flatten().filter(|_|!live));for n in notes{let x=rect.left()+n.step as f32*w;let y=rect.bottom()-4.0-(n.key%24) as f32*0.7;p.line_segment([egui::pos2(x,y),egui::pos2((x+n.length as f32*w).min(rect.right()),y)],egui::Stroke::new(1.0,egui::Color32::LIGHT_GREEN));}}
                     }
                     if self.song {let step=self.meter.step.load(Ordering::Relaxed);if step>0{let x=r.left()+80.0+(step-1) as f32*w;p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(2.0,egui::Color32::GOLD));}}
+                    let overlay=ui.painter();
+                    for t in 0..128 {let y=r.top()+t as f32*h;if y+h<ruler_y+18.0||y>viewport.bottom(){continue;}let headers=overlay.with_clip_rect(egui::Rect::from_min_max(egui::pos2(header_x,ruler_y+18.0),viewport.max));headers.rect_filled(egui::Rect::from_min_size(egui::pos2(header_x,y),egui::vec2(79.0,h-1.0)),0.0,egui::Color32::from_rgb(46,54,57));headers.text(egui::pos2(header_x+4.0,y+18.0),egui::Align2::LEFT_CENTER,format!("Track {}",t+1),egui::FontId::proportional(12.0),egui::Color32::WHITE);}
+                    overlay.rect_filled(egui::Rect::from_min_max(egui::pos2(header_x,ruler_y),egui::pos2(viewport.right(),ruler_y+18.0)),0.0,egui::Color32::from_rgb(48,56,59));
+                    let ruler=overlay.with_clip_rect(egui::Rect::from_min_max(egui::pos2(header_x+80.0,ruler_y),egui::pos2(viewport.right(),ruler_y+18.0)));
+                    for bar in ui::visible_bars(r.left()+80.0,16.0*w,viewport){let x=r.left()+80.0+bar as f32*16.0*w;ruler.text(egui::pos2(x,ruler_y+9.0),egui::Align2::LEFT_CENTER,format!("{}",bar+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
+                    for t in &self.tempo_map{let x=r.left()+80.0+t.step as f32*w;if x>=header_x+80.0&&x<=viewport.right(){ruler.text(egui::pos2(x,ruler_y),egui::Align2::LEFT_TOP,format!("{:.1} BPM",t.bpm),egui::FontId::monospace(10.0),egui::Color32::GOLD);}}
+                    overlay.text(egui::pos2(header_x+4.0,ruler_y+9.0),egui::Align2::LEFT_CENTER,"Tracks",egui::FontId::proportional(11.0),egui::Color32::LIGHT_GRAY);
                     if let Some(pos)=response.interact_pointer_pos(){
-                        let locate=|pos:egui::Pos2|{(((pos.x-r.left()-80.0)/w).floor().clamp(0.0,255.0) as usize,((pos.y-r.top())/h).floor().clamp(0.0,127.0) as usize)};
+                        if !body_clip.contains(pos)&&self.clip_drag.is_none(){return;}
+                        let locate=|pos:egui::Pos2|{(((pos.x-r.left()-80.0)/w).floor().clamp(0.0,4095.0) as usize,((pos.y-r.top())/h).floor().clamp(0.0,127.0) as usize)};
                         let (step,track)=locate(pos);
                         let hit=|step:usize,track:usize|self.clips.iter().rposition(|c|c.track==track && step>=c.start && step<c.start+if c.pattern==self.pattern_id{self.steps}else{self.bank[c.pattern].steps});
                         let mut clips=self.clips.clone();
                         if pos.x>=r.left()+80.0 && response.secondary_clicked(){if let Some(i)=hit(step,track){clips.remove(i);self.commit_clips(clips.clone());}}
                         else if pos.x>=r.left()+80.0 && response.clicked() && clips.len()<128 && hit(step,track).is_none(){clips.push(Clip{pattern:self.pattern_id,start:step/self.playlist_snap*self.playlist_snap,track});self.commit_clips(clips.clone());}
                         else if response.drag_started(){let (s,t)=locate(pos-response.drag_delta());if let Some(i)=hit(s,t){self.clip_drag=Some((i,clips[i]));}}
-                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let snap=self.playlist_snap as i32;let dx=(response.drag_delta().x/w/snap as f32).round() as i32*snap;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,255-(255%snap)) as usize;clips[i].track=(c.track as i32+dy).clamp(0,127) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
+                        if response.dragged(){if let Some((i,c))=self.clip_drag{if i<clips.len(){let snap=self.playlist_snap as i32;let dx=(response.drag_delta().x/w/snap as f32).round() as i32*snap;let dy=(response.drag_delta().y/h).round() as i32;clips[i].start=(c.start as i32+dx).clamp(0,4095-(4095%snap)) as usize;clips[i].track=(c.track as i32+dy).clamp(0,127) as usize;if clips!=self.clips{self.commit_clips(clips);}}}}
                     }
                     if response.drag_stopped(){self.clip_drag=None;}
                 });
