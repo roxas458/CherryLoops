@@ -310,17 +310,17 @@ impl Studio {
         });
     }
     fn mixer_strip_ui(&mut self,ui:&mut egui::Ui,bus:usize,height:f32){
-        let mut strip=self.mixer[bus];let mut changed=false;let ru=self.russian;
+        let mut strip=self.mixer[bus];let mut changed=false;let mut merge=false;let ru=self.russian;
         ui.push_id(bus,|ui|{ui.vertical(|ui|{
             ui.set_width(46.0);
             let name=if bus==32{tr(ru,"Master","Мастер").to_owned()}else{self.bus_names[bus].clone()};let color=if bus==32{ui.visuals().text_color()}else{let [r,g,b]=self.bus_colors[bus];egui::Color32::from_rgb(r,g,b)};if ui.selectable_label(self.mixer_selected==bus,egui::RichText::new(if bus==32{"M".to_owned()}else{format!("{}",bus+1)}).color(color)).on_hover_text(&name).clicked(){self.mixer_selected=bus;}ui.label(egui::RichText::new(name.chars().take(7).collect::<String>()).size(10.0).color(color));
             ui.horizontal(|ui|{for k in 0..2{let peak=f32::from_bits(self.meter.buses[bus][k].load(Ordering::Relaxed));let (r,_)=ui.allocate_exact_size(egui::vec2(12.0,(height*0.34).clamp(70.0,300.0)),egui::Sense::hover());let p=ui.painter();p.rect_filled(r,2.0,egui::Color32::from_gray(20));let h=((20.0*peak.max(0.001).log10()+60.0)/60.0).clamp(0.0,1.0)*r.height();p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(),r.bottom()-h),r.right_bottom()),1.0,if peak>=1.0{egui::Color32::RED}else{egui::Color32::from_rgb(125,190,65)});}});
             if ui.selectable_label(!strip.mute,"●").on_hover_text(tr(ru,"Mute","Отключить звук")).clicked(){strip.mute=!strip.mute;changed=true;}
             changed|=knob(ui,&mut strip.pan,-1.0,1.0,tr(ru,"Pan","Пан"));
-            let mut db=20.0*strip.gain.max(0.001).log10();if mixer_fader(ui,&mut db,(height*0.40).clamp(90.0,340.0)){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
+            let mut db=20.0*strip.gain.max(0.001).log10();let (fader_changed,continuing)=mixer_fader(ui,&mut db,(height*0.40).clamp(90.0,340.0));merge=continuing;if fader_changed{strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
             if bus!=32{changed|=ui.checkbox(&mut strip.solo,"S").changed();if ui.button("↗").on_hover_text(tr(ru,"Route selected instrument here","Направить выбранный инструмент сюда")).clicked()&&self.send(Command::Route(self.selected,bus)){self.routing[self.selected]=bus;}}
         });});
-        if changed&&self.send(Command::Mixer(bus,strip)){self.mixer[bus]=strip;}
+        if changed{let batch=group_batch(&self.mixer,&self.bus_groups,bus,strip);let before=std::array::from_fn(|i|batch[i].map(|_|self.mixer[i]));if self.send(Command::MixerBatch(batch)){for (i,v) in batch.into_iter().enumerate(){if let Some(v)=v{self.mixer[i]=v;}}if merge{if let Some(RoutingEdit::Batch(b,_,after))=self.routing_undo.last_mut(){if *b==bus{*after=batch;self.routing_redo.clear();return;}}}self.record_routing(RoutingEdit::Batch(bus,before,batch));}}
     }
     
     fn piano_ui(&mut self,ui:&mut egui::Ui){
@@ -963,10 +963,10 @@ fn in_scale(key:u8,root:usize,mode:usize)->bool{let pitch=(key as usize+12-root%
 fn quantize_step(step:usize,length:usize,steps:usize,grid:usize)->usize{let grid=grid.max(1);((step+grid/2)/grid*grid).min(steps.saturating_sub(length))}
 #[cfg(test)]mod piano_tools_tests{use super::*;#[test]fn scales(){assert!(in_scale(60,0,1));assert!(!in_scale(61,0,1));assert!(in_scale(63,0,2));}#[test]fn quantize_bounds(){assert_eq!(quantize_step(7,2,16,4),8);assert_eq!(quantize_step(15,2,16,4),14);}}
 
-fn mixer_fader(ui:&mut egui::Ui,db:&mut f32,height:f32)->bool {
+fn mixer_fader(ui:&mut egui::Ui,db:&mut f32,height:f32)->(bool,bool) {
  let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,height),egui::Sense::click_and_drag());let old=*db;
  if response.double_clicked(){*db=0.0;}else if (response.clicked()||response.dragged())&&let Some(pos)=response.interact_pointer_pos(){*db=(-60.0+66.0*((r.bottom()-pos.y)/r.height()).clamp(0.0,1.0)).clamp(-60.0,6.0);}
- let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));response.on_hover_text(format!("{:.1} dB · double click to reset",*db));old!=*db
+ let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));let merge=response.dragged()&&!response.drag_started();response.on_hover_text(format!("{:.1} dB · double click to reset",*db));(old!=*db,merge)
 }
 
 fn step_pad(ui:&mut egui::Ui,active:bool,playing:bool,color:egui::Color32,compact:bool)->egui::Response{
@@ -1044,12 +1044,12 @@ impl Studio{
 }
 
 #[derive(Clone)]
-enum RoutingEdit{Notes(usize,usize,Vec<PianoNote>,Vec<PianoNote>),Name(usize,String,String),Color(usize,[u8;3],[u8;3]),Group(usize,u8,u8),Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
+enum RoutingEdit{Batch(usize,[Option<MixerStrip>;33],[Option<MixerStrip>;33]),Notes(usize,usize,Vec<PianoNote>,Vec<PianoNote>),Name(usize,String,String),Color(usize,[u8;3],[u8;3]),Group(usize,u8,u8),Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
 impl Studio{
  fn record_routing(&mut self,e:RoutingEdit){if self.routing_undo.len()>=256{self.routing_undo.remove(0);}self.routing_undo.push(e);self.routing_redo.clear();}
  fn routing_history(&mut self,redo:bool){
  let edit=if redo{self.routing_redo.last()}else{self.routing_undo.last()}.cloned();let Some(e)=edit else{return;};
- let ok=match e.clone(){RoutingEdit::Notes(id,ch,old,new)=>{if id!=self.pattern_id{self.status="Select the edited pattern before undo/redo".into();false}else{let notes=if redo{new}else{old};let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;self.note_selected=None;true}else{false}}},RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
+ let ok=match e.clone(){RoutingEdit::Batch(_,old,new)=>{let batch=if redo{new}else{old};if self.send(Command::MixerBatch(batch)){for (i,v) in batch.into_iter().enumerate(){if let Some(v)=v{self.mixer[i]=v;}}true}else{false}},RoutingEdit::Notes(id,ch,old,new)=>{if id!=self.pattern_id{self.status="Select the edited pattern before undo/redo".into();false}else{let notes=if redo{new}else{old};let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;self.note_selected=None;true}else{false}}},RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
  if ok{if redo{self.routing_redo.pop();self.routing_undo.push(e);}else{self.routing_undo.pop();self.routing_redo.push(e);}}
  }
 }
@@ -1062,3 +1062,9 @@ mod routing_history_tests{
  use super::*;
  #[test]fn continuous_send_drag_preserves_original_value(){let mut h=vec![RoutingEdit::Send(0,1,0.2,0.3)];assert!(merge_send_edit(&mut h,0,1,0.3,0.8));assert!(matches!(&h[0],RoutingEdit::Send(0,1,a,b) if *a==0.2&&*b==0.8));assert!(!merge_send_edit(&mut h,0,2,0.8,0.9));}
 }
+
+fn group_batch(mixer:&[MixerStrip;33],groups:&[u8;32],bus:usize,strip:MixerStrip)->[Option<MixerStrip>;33]{
+ let mut batch=[None;33];batch[bus]=Some(strip);let old=mixer[bus].gain;
+ if bus<32&&groups[bus]!=0&&old!=strip.gain{for i in 0..32{if i!=bus&&groups[i]==groups[bus]{let mut v=mixer[i];v.gain=if old>0.0001{(v.gain*strip.gain/old).clamp(0.0,2.0)}else{strip.gain};batch[i]=Some(v);}}}batch
+}
+#[cfg(test)]mod mixer_batch_tests{use super::*;#[test]fn linked_group_batch_excludes_other_channels(){let m=[MixerStrip::default();33];let mut g=[0;32];g[0]=1;g[2]=1;let mut v=m[0];v.gain=0.5;let b=group_batch(&m,&g,0,v);assert_eq!(b[0].unwrap().gain,0.5);assert!(b[2].is_some());assert!(b[1].is_none());assert!(b[32].is_none());}}
