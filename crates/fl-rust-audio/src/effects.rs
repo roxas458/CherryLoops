@@ -1,6 +1,6 @@
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
 pub enum Kind { Empty, Reverb, Delay, Compressor, Limiter, LowPass, HighPass }
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 pub struct Fx {pub kind:Kind,pub enabled:bool,pub wet:f32,pub amount:f32}
 impl Default for Fx {fn default()->Self{Self{kind:Kind::Empty,enabled:true,wet:0.5,amount:0.5}}}
 pub struct Processor {buffer:Vec<[f32;2]>,cursor:usize,valid:usize,wet:f32,amount:f32,smoothing:f32,previous:Kind,low:[f32;2],env:f32}
