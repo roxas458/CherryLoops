@@ -1,3 +1,4 @@
+mod tempo_map;
 mod midi;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
