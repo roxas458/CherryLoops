@@ -7,7 +7,8 @@ license.workspace = true
 [dependencies]
 cpal.workspace = true
 fl-rust-audio = { path = "../../crates/fl-rust-audio" }
-eframe = "0.31"
+eframe = { version = "0.31", features = ["persistence"] }
+serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 rtrb = "0.3"
 
