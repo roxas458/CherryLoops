@@ -39,7 +39,12 @@ fn main() -> eframe::Result {
 enum Retired { Sample(Sample), Effect(Processor) }
 #[derive(serde::Serialize,serde::Deserialize)]
 struct Workspace {folder:Option<std::path::PathBuf>,zoom:f32,low:bool,browser:bool,rack:bool,piano:bool,mixer:bool,synth:bool}
+#[derive(serde::Serialize,serde::Deserialize)]
+struct ProjectPattern {steps:usize,triggers:Vec<Vec<bool>>,notes:Vec<Vec<PianoNote>>}
+#[derive(serde::Serialize,serde::Deserialize)]
+struct ProjectFile {format_version:u32,bpm:f64,patterns:Vec<ProjectPattern>,pattern_names:Vec<String>,clips:Vec<Clip>,names:Vec<String>,active:Vec<bool>,gain:Vec<f32>,pan:Vec<f32>,routing:Vec<usize>,mixer:Vec<MixerStrip>,effects:Vec<Vec<Fx>>,synths:Vec<Option<Synth>>,sampler:Vec<SamplerSettings>,sample_paths:Vec<Option<std::path::PathBuf>>}
 struct Studio {
+    project_path:Option<std::path::PathBuf>,sample_paths:[Option<std::path::PathBuf>;32],
     undo:Vec<(usize,usize,Vec<PianoNote>)>,redo:Vec<(usize,usize,Vec<PianoNote>)>,clipboard:Vec<PianoNote>,
     rack_open:bool,synth_open:bool,low_performance:bool,browser_tab:usize,piano_zoom:f32,piano_tool:usize,
     synths:[Option<Synth>;32],
@@ -75,7 +80,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { project_path:None,sample_paths:std::array::from_fn(|_|None),undo:Vec::new(),redo:Vec::new(),clipboard:Vec::new(),rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -91,9 +96,19 @@ impl Studio {
     }
     fn load_sample(&mut self,ch:usize,path:std::path::PathBuf) {
         match Sample::load(&path) {
-            Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
+            Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.sample_paths[ch]=Some(path.clone()); self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
             Err(e)=>self.status=e.to_string(),
         }
+    }
+    fn project_data(&self)->ProjectFile{
+        let patterns=self.bank.iter().enumerate().map(|(i,p)|{let p=if i==self.pattern_id{self.snapshot()}else{*p};ProjectPattern{steps:p.steps,triggers:p.triggers.iter().map(|r|r.to_vec()).collect(),notes:p.notes.iter().map(|r|r.iter().flatten().copied().collect()).collect()}}).collect();
+        ProjectFile{format_version:1,bpm:self.bpm,patterns,pattern_names:self.pattern_names.clone(),clips:self.clips.clone(),names:self.names.to_vec(),active:self.active.to_vec(),gain:self.gain.to_vec(),pan:self.pan.to_vec(),routing:self.routing.to_vec(),mixer:self.mixer.to_vec(),effects:self.effects.iter().map(|r|r.to_vec()).collect(),synths:self.synths.to_vec(),sampler:self.settings.to_vec(),sample_paths:self.sample_paths.to_vec()}
+    }
+    fn save_project(&mut self,as_new:bool){
+        let path=if as_new||self.project_path.is_none(){rfd::FileDialog::new().add_filter("FL Rust project",&["flrust"]).set_file_name("Untitled.flrust").save_file()}else{self.project_path.clone()};
+        let Some(mut path)=path else{return;};if path.extension().is_none(){path.set_extension("flrust");}
+        let result=(||->Result<(),Box<dyn std::error::Error>>{let bytes=serde_json::to_vec_pretty(&self.project_data())?;let temp=path.with_extension("flrust.tmp");std::fs::write(&temp,bytes)?;if path.exists(){std::fs::copy(&path,path.with_extension("flrust.bak"))?;}std::fs::rename(&temp,&path)?;Ok(())})();
+        match result{Ok(())=>{self.status=format!("Saved {}",path.display());self.project_path=Some(path);},Err(e)=>self.status=format!("Save failed: {e}")}
     }
     fn snapshot(&self)->Pattern{
         let mut p=Pattern::default();p.steps=self.steps;p.triggers=self.pattern;
@@ -134,6 +149,7 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         while let Ok(sample) = self.retired.pop() { drop(sample); }
         if !ctx.wants_keyboard_input(){
+            if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::S)){self.save_project(ctx.input(|i|i.modifiers.shift));}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Z)){self.history(ctx.input(|i|i.modifiers.shift));}
             if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::Y)){self.history(true);}
             if self.piano_open && ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::C)){self.clipboard=self.note_selected.and_then(|(c,i)|self.notes[c].get(i).copied()).into_iter().collect();}
@@ -148,6 +164,8 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
+                    if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
                     if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
                     if ui.button("Exit").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
@@ -230,7 +248,7 @@ impl eframe::App for Studio {
                             self.active[ch]=true; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false; self.gain[ch]=0.15; self.pan[ch]=0.0;
                         }
                         let sample=drum(ch); let wave=waveform(&sample); let info=(sample.frames.len(),sample.rate);
-                        if self.send(Command::Load(ch,sample)) { self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
+                        if self.send(Command::Load(ch,sample)) { self.sample_paths[ch]=None; self.names[ch]=name.into(); self.waves[ch]=wave; self.info[ch]=info; }
                     }
                 }
                 for n in [16,32,64] {
@@ -238,7 +256,7 @@ impl eframe::App for Studio {
                 }
                 if ui.button("+ Channel").clicked() {
                     if let Some(ch)=self.active.iter().position(|v| !v) {
-                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
+                        if self.send(Command::Active(ch,true)) { self.active[ch]=true; self.selected=ch; self.pattern[ch]=[false;64]; self.gain[ch]=0.15; self.pan[ch]=0.0; self.muted[ch]=false; self.solo[ch]=false; self.sample_paths[ch]=None; self.names[ch]=format!("Channel {}",ch+1); self.notes[ch].clear(); self.waves[ch].clear(); self.info[ch]=(0,0); self.pitch[ch]=0.0; self.settings[ch]=SamplerSettings::default(); self.synths[ch]=None; }
                     }
                 }
                 if ui.button("Remove selected").clicked() && self.active.iter().filter(|v| **v).count()>1 {
