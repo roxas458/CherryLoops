@@ -375,7 +375,9 @@ impl eframe::App for Studio {
                                 ui.set_width(100.0);
                                 ui.label(egui::RichText::new(if bus==32{"Master".into()}else{format!("Insert {}",bus+1)}).strong().color(if bus==32{egui::Color32::GOLD}else if self.routing[self.selected]==bus{egui::Color32::LIGHT_GREEN}else{egui::Color32::LIGHT_GRAY}));
                                 ui.horizontal(|ui|{
-                                    changed|=ui.add(egui::Slider::new(&mut strip.gain,0.0..=2.0).vertical().text("Gain")).changed();
+                                    let mut db=20.0*strip.gain.max(0.001).log10();
+                                    if ui.add(egui::Slider::new(&mut db,-60.0..=6.0).vertical().suffix(" dB")).changed(){strip.gain=if db<=-60.0{0.0}else{10.0_f32.powf(db/20.0)};changed=true;}
+                                    ui.vertical(|ui|{for label in ["+6","0","-12","-24","-48","-60"]{ui.small(label);}});
                                     for k in 0..2 {
                                         let peak=f32::from_bits(self.meter.buses[bus][k].load(Ordering::Relaxed));
                                         let (r,_)=ui.allocate_exact_size(egui::vec2(10.0,150.0),egui::Sense::hover());
@@ -473,6 +475,8 @@ impl eframe::App for Studio {
                 });
                 egui::ScrollArea::both().show(ui,|ui|{
                     let cell=egui::vec2(24.0*self.piano_zoom,20.0);
+                    let (ruler,_)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,20.0),egui::Sense::hover());
+                    for step in (0..self.steps).step_by(4){ui.painter().text(egui::pos2(ruler.left()+64.0+step as f32*cell.x,ruler.center().y),egui::Align2::LEFT_CENTER,format!("{}.{}",step/16+1,step%16/4+1),egui::FontId::monospace(11.0),egui::Color32::LIGHT_GRAY);}
                     let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,36.0*cell.y),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for row in 0..36 {
@@ -539,6 +543,11 @@ impl eframe::App for Studio {
                         }
                     }
                     if response.drag_stopped(){self.note_drag=None;}
+                    ui.label("Velocity");
+                    let (vr,edit)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,100.0),egui::Sense::click_and_drag());
+                    ui.painter().rect_filled(vr,2.0,egui::Color32::from_gray(24));
+                    for n in &self.notes[ch]{let x=vr.left()+64.0+n.step as f32*cell.x;let y=vr.bottom()-n.velocity*vr.height();ui.painter().line_segment([egui::pos2(x,vr.bottom()),egui::pos2(x,y)],egui::Stroke::new(3.0,egui::Color32::LIGHT_GREEN));}
+                    if (edit.clicked()||edit.dragged()) && let Some(pos)=edit.interact_pointer_pos(){if pos.x>=vr.left()+64.0{let step=((pos.x-vr.left()-64.0)/cell.x) as usize;let velocity=((vr.bottom()-pos.y)/vr.height()).clamp(0.0,1.0);let mut notes=self.notes[ch].clone();for n in &mut notes{if n.step==step{n.velocity=velocity;}}if notes!=self.notes[ch]{self.commit_notes(ch,notes);}}}
                 });
             });
         }
