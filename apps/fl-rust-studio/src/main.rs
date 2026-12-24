@@ -1,4 +1,3 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
 use fl_rust_audio::synth::{Synth,Wave,Filter};
@@ -18,7 +17,8 @@ enum Command {
     Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
-    eframe::run_native("FL Rust Studio 0.2.0", eframe::NativeOptions {
+    std::panic::set_hook(Box::new(|info| {let message=format!("{info}\n{}",std::backtrace::Backtrace::force_capture());eprintln!("{message}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),message);}));
+    let result=eframe::run_native("FL Rust Studio 0.2.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
@@ -30,7 +30,9 @@ fn main() -> eframe::Result {
         style.spacing.button_padding = egui::vec2(6.0,3.0);
         cc.egui_ctx.set_style(style);
         Ok(Box::new(Studio::new()))
-    }))
+    }));
+    if let Err(ref error)=result{eprintln!("{error}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),error.to_string());}
+    result
 }
 struct Studio {
     rack_open:bool,synth_open:bool,piano_zoom:f32,piano_tool:usize,
