@@ -76,7 +76,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::new(sample_rate)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();8];33],processors:(0..264).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),routing:std::array::from_fn(|i|i),mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();16].into_boxed_slice(), song:false,last_song_step:None, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -129,7 +129,8 @@ impl Engine {
         if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
         self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; self.voices[ch].smooth_gain=self.voices[ch].gain; true
     }
-    pub fn set_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx)->bool{if bus>=33||slot>=8||!(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return false;}self.fx[bus][slot]=fx;true}
+    pub fn set_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx)->bool{if bus>=33||slot>=8||!(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return false;}if self.fx[bus][slot].kind!=fx.kind{self.processors[bus*8+slot]=effects::Processor::with_buffer(self.sample_rate as u32,matches!(fx.kind,effects::Kind::Delay|effects::Kind::Reverb));}self.fx[bus][slot]=fx;true}
+    pub fn swap_fx(&mut self,bus:usize,slot:usize,fx:effects::Fx,processor:Option<effects::Processor>)->Option<effects::Processor>{if bus>=33||slot>=8{return processor;}if !(0.0..=1.0).contains(&fx.wet)||!(0.0..=1.0).contains(&fx.amount){return processor;}let old=if self.fx[bus][slot].kind!=fx.kind{let Some(p)=processor else{return None;};Some(std::mem::replace(&mut self.processors[bus*8+slot],p))}else{processor};self.fx[bus][slot]=fx;old}
     pub fn route(&mut self,ch:usize,bus:usize)->bool{if ch>=32||bus>=32{return false;}self.routing[ch]=bus;true}
     pub fn set_mixer(&mut self,bus:usize,s:MixerStrip)->bool{
         if bus>=33 || !(0.0..=2.0).contains(&s.gain)|| !(-1.0..=1.0).contains(&s.pan)||s.eq.iter().any(|v|!(-12.0..=12.0).contains(v)){return false;}
@@ -144,7 +145,7 @@ impl Engine {
             let g=s.eq.map(|db|10_f32.powf(db/20.0));
             for k in 0..2{let low=&mut self.filters[i][0][k];*low+=a*(frame[k]-*low);let l=*low;let upper=&mut self.filters[i][1][k];*upper+=b*(frame[k]-*upper);frame[k]=l*g[0]+(*upper-l)*g[1]+(frame[k]-*upper)*g[2];}
         }
-        for slot in 0..8{frame=self.processors[i*8+slot].process(frame,self.fx[i][slot],self.sample_rate as f32);}
+        for slot in 0..8{if self.fx[i][slot].kind==effects::Kind::Empty{continue;}frame=self.processors[i*8+slot].process(frame,self.fx[i][slot],self.sample_rate as f32);}
         frame[0]*=s.gain*(1.0-s.pan.max(0.0));frame[1]*=s.gain*(1.0+s.pan.min(0.0));
         if s.mute{frame=[0.0;2];}
         for k in 0..2{self.peaks[i][k]=self.peaks[i][k].max(frame[k].abs());}
