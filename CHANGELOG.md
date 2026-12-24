@@ -1,4 +1,12 @@
-# Changelog
+# Cherry Loops changelog
+
+## 0.2.0 — Development preview
+
+- Rebrand RustTone Studio as Cherry Loops (CL Studio).
+- Rename Cargo packages and executable.
+- Dynamic Channel Rack, sampler controls, Piano Roll, Playlist, mixer and native effects.
+- Retain manual Windows and Linux CI builds.
+
 
 ## 0.1.0 — Unreleased
 
