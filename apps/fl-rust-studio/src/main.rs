@@ -1003,8 +1003,8 @@ impl Studio{
  fn send_controls(&mut self,ui:&mut egui::Ui){
  let ru=self.russian;let from=self.mixer_selected;if from>=32{return;}
  ui.collapsing(tr(ru,"Mixer sends","Посылы микшера"),|ui|{
- ui.horizontal(|ui|{ui.label(tr(ru,"Name","Название"));ui.text_edit_singleline(&mut self.bus_names[from]);ui.color_edit_button_srgb(&mut self.bus_colors[from]);});
- ui.horizontal(|ui|{ui.label(tr(ru,"Fader group","Группа фейдеров"));ui.add(egui::DragValue::new(&mut self.bus_groups[from]).range(0..=8));if ui.add_enabled(!self.routing_undo.is_empty(),egui::Button::new(tr(ru,"Undo routing","Отменить маршрут"))).clicked(){self.routing_history(false);}if ui.add_enabled(!self.routing_redo.is_empty(),egui::Button::new(tr(ru,"Redo routing","Повторить маршрут"))).clicked(){self.routing_history(true);}});
+ ui.horizontal(|ui|{ui.label(tr(ru,"Name","Название"));let old=self.bus_names[from].clone();if ui.text_edit_singleline(&mut self.bus_names[from]).changed(){self.record_routing(RoutingEdit::Name(from,old,self.bus_names[from].clone()));}let old=self.bus_colors[from];if ui.color_edit_button_srgb(&mut self.bus_colors[from]).changed(){self.record_routing(RoutingEdit::Color(from,old,self.bus_colors[from]));}});
+ ui.horizontal(|ui|{ui.label(tr(ru,"Fader group","Группа фейдеров"));let old=self.bus_groups[from];if ui.add(egui::DragValue::new(&mut self.bus_groups[from]).range(0..=8)).changed(){self.record_routing(RoutingEdit::Group(from,old,self.bus_groups[from]));}if ui.add_enabled(!self.routing_undo.is_empty(),egui::Button::new(tr(ru,"Undo routing","Отменить маршрут"))).clicked(){self.routing_history(false);}if ui.add_enabled(!self.routing_redo.is_empty(),egui::Button::new(tr(ru,"Redo routing","Повторить маршрут"))).clicked(){self.routing_history(true);}});
  self.routing_graph(ui,from);
  let mut safe=self.solo_safe[from];if ui.checkbox(&mut safe,tr(ru,"Solo safe","Защита от Solo")).changed()&&self.send(Command::SoloSafe(from,safe)){self.record_routing(RoutingEdit::Safe(from,self.solo_safe[from],safe));self.solo_safe[from]=safe;}
  let mut direct=self.direct[from];if ui.checkbox(&mut direct,tr(ru,"Direct to Master","Выход на мастер")).changed()&&self.send(Command::Direct(from,direct)){self.record_routing(RoutingEdit::Direct(from,self.direct[from],direct));self.direct[from]=direct;}
@@ -1043,13 +1043,13 @@ impl Studio{
  }
 }
 
-#[derive(Clone,Copy)]
-enum RoutingEdit{Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
+#[derive(Clone)]
+enum RoutingEdit{Name(usize,String,String),Color(usize,[u8;3],[u8;3]),Group(usize,u8,u8),Pre(usize,usize,bool,bool),Safe(usize,bool,bool),Send(usize,usize,f32,f32),Direct(usize,bool,bool)}
 impl Studio{
  fn record_routing(&mut self,e:RoutingEdit){if self.routing_undo.len()>=256{self.routing_undo.remove(0);}self.routing_undo.push(e);self.routing_redo.clear();}
  fn routing_history(&mut self,redo:bool){
- let edit=if redo{self.routing_redo.last()}else{self.routing_undo.last()}.copied();let Some(e)=edit else{return;};
- let ok=match e{RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
+ let edit=if redo{self.routing_redo.last()}else{self.routing_undo.last()}.cloned();let Some(e)=edit else{return;};
+ let ok=match e.clone(){RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
  if ok{if redo{self.routing_redo.pop();self.routing_undo.push(e);}else{self.routing_undo.pop();self.routing_redo.push(e);}}
  }
 }
