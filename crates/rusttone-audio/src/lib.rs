@@ -121,6 +121,12 @@ impl Engine {
         if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
         self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; self.voices[ch].smooth_gain=self.voices[ch].gain; true
     }
+    pub fn select_pattern(&mut self,id:usize)->bool{
+        if id>=self.patterns.len(){return false;}
+        let p=&self.patterns[id];self.steps=p.steps;self.pattern=p.triggers;self.notes=p.notes;
+        if !self.song {self.beat=0.0;self.last_step=None;self.poly=[None;64];}
+        true
+    }
     pub fn store_pattern(&mut self,id:usize,p:Pattern)->bool{
         if id>=self.patterns.len() || ![16,32,64].contains(&p.steps) || p.notes.iter().flatten().flatten().any(|n|n.key>127 || n.step>=64 || n.length==0 || n.length>64-n.step || !(0.0..=1.0).contains(&n.velocity)){return false;}
         self.patterns[id]=p;true
@@ -345,3 +351,5 @@ mod preview_tests {
 #[cfg(test)] mod sampler_settings_tests { use super::*; #[test] fn reverse_and_bounds(){let mut e=Engine::new(48000,120.0);e.stop();e.set_sample(0,Sample{frames:vec![[0.0;2],[0.5;2],[1.0;2]],rate:48000});assert!(e.set_sampler(0,SamplerSettings{reverse:true,..Default::default()}));e.preview(0);assert_eq!(e.next_frame(),[0.15;2]);assert_eq!(e.next_frame(),[0.075;2]);} #[test] fn envelope(){let s=SamplerSettings{attack:1.0,decay:1.0,sustain:0.5,release:1.0,..Default::default()};assert_eq!(s.level(0.5,2.0),0.5);assert_eq!(s.level(1.5,2.0),0.75);assert_eq!(s.level(3.0,0.5),0.25);} }
 
 #[cfg(test)] mod poly_tests {use super::*; #[test] fn chord_and_release(){let mut e=Engine::new(48000,120.0);e.stop();e.set_sample(0,Sample{frames:vec![[1.0;2];48000],rate:48000});assert!(e.note_on(0,60,0.5,1.0));assert!(e.note_on(0,64,0.5,1.0));assert!((e.next_frame()[0]-0.15).abs()<1e-6);e.note_off(0,60);e.note_off(0,64);for _ in 0..200{e.next_frame();}assert_eq!(e.next_frame(),[0.0;2]);} }
+
+#[cfg(test)] mod arrangement_tests {use super::*; #[test] fn song_plays_pattern_clip(){let mut e=Engine::new(48000,120.0);let mut p=Pattern::default();p.triggers[0][0]=true;e.store_pattern(1,p);e.set_sample(0,Sample{frames:vec![[1.0;2];4],rate:48000});let mut clips=[None;128];clips[0]=Some(Clip{pattern:1,start:0,track:0});assert!(e.set_arrangement(clips));e.set_song(true);e.play();assert_eq!(e.next_frame(),[0.15;2]);} }
