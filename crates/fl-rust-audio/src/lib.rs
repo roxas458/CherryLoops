@@ -2,7 +2,7 @@ pub mod effects;
 pub mod synth;
 pub mod sampler;
 use sampler::Sample;
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 pub struct SamplerSettings {
  pub attack:f32, pub decay:f32, pub sustain:f32, pub release:f32,
  pub start:f32, pub end:f32, pub loop_start:f32, pub loop_end:f32, pub reverse:bool, pub looping:bool,
@@ -22,16 +22,16 @@ impl SamplerSettings {
  (level*release) as f32
  }
 }
-#[derive(Clone,Copy,Debug,PartialEq)]
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct PianoNote { pub key:u8, pub step:usize, pub length:usize, pub velocity:f32 }
 #[derive(Clone,Copy)]
 struct NoteVoice { osc:synth::Osc, ch:usize,key:u8,phase:f64,pos:f64,age:f64,velocity:f32,remaining:f64,release:Option<(f64,f32)> }
 #[derive(Clone,Copy)]
 pub struct Pattern {pub steps:usize,pub triggers:[[bool;64];32],pub notes:[[Option<PianoNote>;128];32]}
 impl Default for Pattern {fn default()->Self{Self{steps:16,triggers:[[false;64];32],notes:[[None;128];32]}}}
-#[derive(Clone,Copy,Debug,PartialEq)]
+#[derive(Clone,Copy,Debug,PartialEq,serde::Serialize,serde::Deserialize)]
 pub struct Clip {pub pattern:usize,pub start:usize,pub track:usize}
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 pub struct MixerStrip {pub gain:f32,pub pan:f32,pub mute:bool,pub solo:bool,pub eq:[f32;3],pub eq_enabled:bool}
 impl Default for MixerStrip {fn default()->Self{Self{gain:1.0,pan:0.0,mute:false,solo:false,eq:[0.0;3],eq_enabled:false}}}
 pub struct Engine {
