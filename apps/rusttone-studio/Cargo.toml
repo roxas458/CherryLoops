@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 cpal.workspace = true
 rusttone-audio = { path = "../../crates/rusttone-audio" }
+eframe = "0.31"
+rfd = "0.15"
+rtrb = "0.3"
