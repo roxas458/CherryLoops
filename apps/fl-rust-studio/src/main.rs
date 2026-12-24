@@ -876,12 +876,16 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
             }
         }
         let mut peak = [0.0_f32; 2];
-        for frame in data.chunks_mut(channels) {
-            let [mut l,mut r]=engine.next_frame();
+        let mut scratch=[[0.0_f32;2];128];
+        for block in data.chunks_mut(channels*128) {
+            let count=block.len().div_ceil(channels);
+            engine.render_block(&mut scratch[..count]);
+            for (frame,[mut l,mut r]) in block.chunks_mut(channels).zip(scratch[..count].iter().copied()) {
             if let Some(sample)=preview.as_ref(){if let Some([a,b])=sample.frame(preview_pos){l=(l+a*0.35).clamp(-1.0,1.0);r=(r+b*0.35).clamp(-1.0,1.0);preview_pos+=sample.rate as f64/rate;}}
             if preview.as_ref().is_some_and(|sample|preview_pos>=sample.frames.len() as f64)&&!retired.is_full(){if let Some(old)=preview.take(){let _=retired.push(Retired::Sample(old));}}
             peak[0]=peak[0].max(l.abs()); peak[1]=peak[1].max(r.abs());
             for (i,x) in frame.iter_mut().enumerate() { *x=T::from_sample(if channels==1 {(l+r)*0.5} else if i==0 {l} else if i==1 {r} else {0.0}); }
+            }
         }
         for (i,p) in engine.take_peaks().into_iter().enumerate(){for k in 0..2{meter.buses[i][k].store(p[k].to_bits(),Ordering::Relaxed);}}
         meter.left.store(peak[0].to_bits(), Ordering::Relaxed);
