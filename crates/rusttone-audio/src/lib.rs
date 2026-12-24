@@ -1,20 +1,69 @@
 pub struct Engine {
     sample_rate: f64,
-    phase: f64,
     beat: f64,
     bpm: f64,
+    playing: bool,
+    looping: bool,
+    last_step: Option<usize>,
+    pattern: [[bool; 16]; 4],
+    voices: [Voice; 4],
+}
+struct Voice {
+    phase: f64,
+    envelope: f64,
+    frequency: f64,
+    gain: f32,
 }
 impl Engine {
     pub fn new(sample_rate: u32, bpm: f64) -> Self {
-        assert!(sample_rate > 0 && bpm.is_finite() && bpm > 0.0);
-        Self { sample_rate: sample_rate as f64, phase: 0.0, beat: 0.0, bpm }
+        assert!(sample_rate > 0 && bpm.is_finite() && (20.0..=300.0).contains(&bpm));
+        let mut pattern = [[false; 16]; 4];
+        for step in [0, 4, 8, 12] { pattern[0][step] = true; }
+        Self {
+            sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            playing: true, looping: true, last_step: None, pattern,
+            voices: std::array::from_fn(|i| Voice {
+                phase: 0.0, envelope: 0.0,
+                frequency: [440.0, 220.0, 880.0, 660.0][i], gain: 0.15,
+            }),
+        }
     }
+    pub fn set_bpm(&mut self, bpm: f64) -> bool {
+        if !(20.0..=300.0).contains(&bpm) { return false; }
+        self.bpm = bpm; true
+    }
+    pub fn set_step(&mut self, channel: usize, step: usize, active: bool) -> bool {
+        if channel >= 4 || step >= 16 { return false; }
+        self.pattern[channel][step] = active; true
+    }
+    pub fn set_gain(&mut self, channel: usize, gain: f32) -> bool {
+        if channel >= 4 || !(0.0..=1.0).contains(&gain) { return false; }
+        self.voices[channel].gain = gain; true
+    }
+    pub fn play(&mut self) { self.playing = true; }
+    pub fn stop(&mut self) {
+        self.playing = false; self.beat = 0.0; self.last_step = None;
+        for voice in &mut self.voices { voice.envelope = 0.0; voice.phase = 0.0; }
+    }
+    pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
     pub fn next_sample(&mut self) -> f32 {
-        let envelope = (1.0 - self.beat.fract() * 12.0).max(0.0);
-        let sample = (self.phase * std::f64::consts::TAU).sin() * envelope * 0.15;
-        self.phase = (self.phase + 440.0 / self.sample_rate).fract();
+        if !self.playing { return 0.0; }
+        if !self.looping && self.beat >= 4.0 { self.stop(); return 0.0; }
+        let step = (self.beat * 4.0).floor() as usize % 16;
+        if self.last_step != Some(step) {
+            for (i, voice) in self.voices.iter_mut().enumerate() {
+                if self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; }
+            }
+            self.last_step = Some(step);
+        }
+        let mut mix = 0.0;
+        for voice in &mut self.voices {
+            mix += (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32 * voice.gain;
+            voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
+            voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
+        }
         self.beat += self.bpm / (60.0 * self.sample_rate);
-        sample as f32
+        mix.clamp(-1.0, 1.0)
     }
     pub fn beat(&self) -> f64 { self.beat }
 }
@@ -23,12 +72,29 @@ mod tests {
     use super::*;
     #[test]
     fn clock_and_signal() {
-        let mut engine = Engine::new(48000, 120.0);
+        let mut e = Engine::new(48000, 120.0);
         let mut peak = 0.0_f32;
-        for _ in 0..48000 {
-            peak = peak.max(engine.next_sample().abs());
-        }
-        assert!((engine.beat() - 2.0).abs() < 1e-8);
+        for _ in 0..48000 { peak = peak.max(e.next_sample().abs()); }
+        assert!((e.beat() - 2.0).abs() < 1e-8);
         assert!(peak > 0.1 && peak <= 0.15);
+    }
+    #[test]
+    fn transport() {
+        let mut e = Engine::new(48000, 120.0);
+        e.stop(); assert_eq!(e.next_sample(), 0.0); assert_eq!(e.beat(), 0.0);
+        e.play(); e.next_sample(); assert!(e.beat() > 0.0);
+        e.stop(); e.set_loop(false); e.play();
+        for _ in 0..96002 { e.next_sample(); }
+        assert_eq!(e.beat(), 0.0);
+    }
+    #[test]
+    fn pattern_and_tempo() {
+        let mut e = Engine::new(48000, 120.0);
+        assert!(!e.set_step(4, 0, true));
+        assert!(!e.set_bpm(f64::NAN));
+        assert!(e.set_bpm(60.0));
+        for s in 0..16 { e.set_step(0, s, false); }
+        for _ in 0..48000 { assert_eq!(e.next_sample(), 0.0); }
+        assert!((e.beat()-1.0).abs() < 1e-8);
     }
 }
