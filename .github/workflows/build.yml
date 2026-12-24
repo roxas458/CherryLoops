@@ -1,4 +1,4 @@
-name: Native build
+name: CL Studio native build
 on:
   workflow_dispatch:
 concurrency:
@@ -21,7 +21,7 @@ jobs:
       - run: cargo build --workspace --release
       - uses: actions/upload-artifact@v4
         with:
-          name: rusttone-${{ matrix.os }}
+          name: cl-studio-${{ matrix.os }}
           path: |
-            target/release/rusttone-studio
-            target/release/rusttone-studio.exe
+            target/release/CLStudio
+            target/release/CLStudio.exe
