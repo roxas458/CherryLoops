@@ -7,8 +7,12 @@ pub struct Engine {
     playing: bool,
     looping: bool,
     last_step: Option<usize>,
-    pattern: [[bool; 16]; 4],
-    voices: [Voice; 4],
+    pattern: [[bool; 64]; 32],
+    active: [bool; 32],
+    muted: [bool; 32],
+    solo: [bool; 32],
+    steps: usize,
+    voices: [Voice; 32],
 }
 struct Voice {
     phase: f64,
@@ -22,36 +26,48 @@ struct Voice {
 impl Engine {
     pub fn new(sample_rate: u32, bpm: f64) -> Self {
         assert!(sample_rate > 0 && bpm.is_finite() && (20.0..=300.0).contains(&bpm));
-        let mut pattern = [[false; 16]; 4];
+        let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
             sample_rate: sample_rate as f64, beat: 0.0, bpm,
-            playing: true, looping: true, last_step: None, pattern,
+            playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
-                frequency: [440.0, 220.0, 880.0, 660.0][i], gain: 0.15, pan: 0.0, sample: None, position: None,
+                frequency: [440.0, 220.0, 880.0, 660.0][i % 4], gain: 0.15, pan: 0.0, sample: None, position: None,
             }),
         }
     }
+    pub fn set_steps(&mut self, steps: usize) -> bool {
+        if ![16,32,64].contains(&steps) { return false; }
+        self.steps=steps; self.beat=0.0; self.last_step=None; true
+    }
+    pub fn set_channel_active(&mut self, ch: usize, active: bool) -> Option<Sample> {
+        if ch>=32 || self.active[ch]==active { return None; }
+        self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
+        let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.pan=0.0; v.sample.take()
+    }
+    pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
+    pub fn set_solo(&mut self,ch:usize,value:bool) { if ch<32 { self.solo[ch]=value; } }
     pub fn set_bpm(&mut self, bpm: f64) -> bool {
         if !(20.0..=300.0).contains(&bpm) { return false; }
         self.bpm = bpm; true
     }
     pub fn set_step(&mut self, channel: usize, step: usize, active: bool) -> bool {
-        if channel >= 4 || step >= 16 { return false; }
+        if channel >= 32 || !self.active[channel] || step >= self.steps { return false; }
         self.pattern[channel][step] = active; true
     }
     pub fn set_gain(&mut self, channel: usize, gain: f32) -> bool {
-        if channel >= 4 || !(0.0..=1.0).contains(&gain) { return false; }
+        if channel >= 32 || !self.active[channel] || !(0.0..=1.0).contains(&gain) { return false; }
         self.voices[channel].gain = gain; true
     }
     pub fn set_sample(&mut self, channel: usize, sample: Sample) -> Option<Sample> {
+        if channel >= 32 || !self.active[channel] { return Some(sample); }
         let voice = self.voices.get_mut(channel)?;
         voice.position = None;
         voice.sample.replace(sample)
     }
     pub fn set_pan(&mut self, channel: usize, pan: f32) -> bool {
-        if channel >= 4 || !(-1.0..=1.0).contains(&pan) { return false; }
+        if channel >= 32 || !self.active[channel] || !(-1.0..=1.0).contains(&pan) { return false; }
         self.voices[channel].pan = pan; true
     }
     pub fn play(&mut self) { self.playing = true; }
@@ -63,16 +79,19 @@ impl Engine {
     pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
     pub fn next_frame(&mut self) -> [f32; 2] {
         if !self.playing { return [0.0; 2]; }
-        if !self.looping && self.beat >= 4.0 { self.stop(); return [0.0; 2]; }
-        let step = (self.beat * 4.0).floor() as usize % 16;
+        if !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
+        let step = (self.beat * 4.0).floor() as usize % self.steps;
         if self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
-                if self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); }
+                if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); }
             }
             self.last_step = Some(step);
         }
         let mut mix = [0.0_f32; 2];
-        for voice in &mut self.voices {
+        let any_solo = (0..32).any(|i| self.active[i] && self.solo[i]);
+        for (i, voice) in self.voices.iter_mut().enumerate() {
+            if !self.active[i] { continue; }
+            let audible = !self.muted[i] && (!any_solo || self.solo[i]);
             let frame = if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
                     if let Some(frame) = sample.frame(pos) {
@@ -84,8 +103,8 @@ impl Engine {
                 let x = (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32;
                 [x; 2]
             };
-            mix[0] += frame[0] * voice.gain * (1.0 - voice.pan.max(0.0));
-            mix[1] += frame[1] * voice.gain * (1.0 + voice.pan.min(0.0));
+            mix[0] += if audible { frame[0] } else { 0.0 } * voice.gain * (1.0 - voice.pan.max(0.0));
+            mix[1] += if audible { frame[1] } else { 0.0 } * voice.gain * (1.0 + voice.pan.min(0.0));
             voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
             voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
         }
@@ -144,4 +163,12 @@ mod stereo_tests {
         assert_eq!(e.current_step(),Some(0));
         e.stop(); assert_eq!(e.current_step(),None); assert_eq!(e.next_frame(),[0.0;2]);
     }
+}
+
+#[cfg(test)]
+mod dynamic_tests {
+ use super::*;
+ #[test] fn dynamic_channel_and_solo() {
+ let mut e=Engine::new(48000,120.0); e.set_channel_active(4,true); assert!(e.set_steps(64)); assert!(e.set_step(4,63,true)); e.set_step(4,0,true); e.set_sample(4,Sample{frames:vec![[1.0;2];4],rate:48000}); e.set_solo(4,true); assert_eq!(e.next_frame(),[0.15;2]); e.set_mute(4,true); assert_eq!(e.next_frame(),[0.0;2]); assert!(e.set_channel_active(4,false).is_some()); assert!(!e.set_step(4,0,true));
+ }
 }
