@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
-use rusttone_audio::{Engine, SamplerSettings, sampler::Sample};
+use rusttone_audio::{Engine, PianoNote, SamplerSettings, sampler::Sample};
 use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
 use rtrb::{RingBuffer, Producer, Consumer};
 
@@ -9,7 +9,7 @@ use rtrb::{RingBuffer, Producer, Consumer};
 struct Meter { step: AtomicU32, left: AtomicU32, right: AtomicU32 }
 enum Command {
     Active(usize,bool), Steps(usize), Mute(usize,bool), Solo(usize,bool), Play, Stop, Loop(bool), Bpm(f64), Step(usize, usize, bool),
-    Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
+    Notes(usize,[Option<PianoNote>;128]), Audition(usize,u8,f32), Sampler(usize,SamplerSettings), Preview(usize), Pitch(usize,f32), Gain(usize, f32), Pan(usize, f32), Load(usize, Sample),
 }
 fn main() -> eframe::Result {
     eframe::run_native("RustTone Studio 0.2.0", eframe::NativeOptions {
@@ -26,10 +26,8 @@ fn main() -> eframe::Result {
         Ok(Box::new(Studio::new()))
     }))
 }
-#[derive(Clone,Copy)]
-struct PianoNote { key:u8, step:usize, length:usize, velocity:f32 }
 struct Studio {
-    piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
+    note_selected:Option<(usize,usize)>, note_drag:Option<(usize,usize,PianoNote,bool)>, piano_open:bool, notes:[Vec<PianoNote>;32], note_length:usize, note_velocity:f32,
     settings: [SamplerSettings;32],
     waves: [Vec<f32>;32],
     info: [(usize,u32);32], pitch: [f32;32], search: String,
@@ -58,7 +56,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -77,6 +75,11 @@ impl Studio {
             Ok(s)=>{ let wave=waveform(&s); let info=(s.frames.len(),s.rate); if self.send(Command::Load(ch,s)) { self.info[ch]=info; self.waves[ch]=wave; self.names[ch]=path.file_name().unwrap_or_default().to_string_lossy().into_owned(); } }
             Err(e)=>self.status=e.to_string(),
         }
+    }
+    fn commit_notes(&mut self,ch:usize,notes:Vec<PianoNote>){
+        let mut packed=[None;128];
+        for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}
+        if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;}
     }
     fn send(&mut self, cmd: Command) -> bool {
         if self._stream.is_none() { return false; }
@@ -251,13 +254,20 @@ impl eframe::App for Studio {
             egui::Window::new("Piano Roll").open(&mut open).default_size([900.0,480.0]).show(ctx,|ui|{
                 let ch=self.selected;
                 ui.label(format!("Channel: {}",self.names[ch]));
+                if let Some((c,i))=self.note_selected {
+                    if c==ch && i<self.notes[ch].len(){
+                        let mut notes=self.notes[ch].clone();
+                        if ui.add(egui::Slider::new(&mut notes[i].velocity,0.0..=1.0).text("Selected velocity")).changed(){self.commit_notes(ch,notes);}
+                    }
+                }
+                ui.label("Click to add/select; drag to move; drag right edge to resize; right-click to delete.");
                 ui.horizontal(|ui|{
                     ui.add(egui::Slider::new(&mut self.note_length,1..=16).text("Length (steps)"));
                     ui.add(egui::Slider::new(&mut self.note_velocity,0.0..=1.0).text("Velocity"));
                 });
                 egui::ScrollArea::both().show(ui,|ui|{
                     let cell=egui::vec2(24.0,20.0);
-                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,36.0*cell.y),egui::Sense::click());
+                    let (r,response)=ui.allocate_exact_size(egui::vec2(64.0+self.steps as f32*cell.x,36.0*cell.y),egui::Sense::click_and_drag());
                     let p=ui.painter();
                     for row in 0..36 {
                         let key=83-row as u8;
@@ -276,14 +286,53 @@ impl eframe::App for Studio {
                         let pos=egui::pos2(r.left()+64.0+n.step as f32*cell.x,r.top()+(83-n.key) as f32*cell.y);
                         p.rect_filled(egui::Rect::from_min_size(pos,egui::vec2(n.length.min(self.steps-n.step) as f32*cell.x-1.0,cell.y-2.0)),2.0,egui::Color32::from_rgb(50,(90.0+130.0*n.velocity) as u8,130));
                     }
+                    let current=self.meter.step.load(Ordering::Relaxed);
+                    if current>0 && current as usize<=self.steps {
+                        let x=r.left()+64.0+(current-1) as f32*cell.x;
+                        p.line_segment([egui::pos2(x,r.top()),egui::pos2(x,r.bottom())],egui::Stroke::new(1.5,egui::Color32::GOLD));
+                    }
                     if let Some(pos)=response.interact_pointer_pos() {
+                        if pos.x<r.left()+64.0 && r.contains(pos) && response.clicked(){
+                            let key=83-((pos.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                            self.send(Command::Audition(ch,key,self.note_velocity));
+                        }
                         if pos.x>=r.left()+64.0 && r.contains(pos) {
                             let step=((pos.x-r.left()-64.0)/cell.x) as usize;
                             let key=83-((pos.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
-                            if response.secondary_clicked() {self.notes[ch].retain(|n| !(n.key==key && step>=n.step && step<n.step+n.length));}
-                            else if response.clicked() && step<self.steps {self.notes[ch].push(PianoNote{key,step,length:self.note_length.min(self.steps-step),velocity:self.note_velocity});}
+                            let hit=self.notes[ch].iter().rposition(|n|n.key==key && step>=n.step && step<n.step+n.length);
+                            if response.secondary_clicked() {
+                                let mut notes=self.notes[ch].clone(); if let Some(i)=hit{notes.remove(i);self.commit_notes(ch,notes);} self.note_selected=None;
+                            } else if response.clicked() && step<self.steps {
+                                if let Some(i)=hit{self.note_selected=Some((ch,i));}
+                                else if self.notes[ch].len()<128 {
+                                    let mut notes=self.notes[ch].clone();notes.push(PianoNote{key,step,length:self.note_length.min(self.steps-step),velocity:self.note_velocity});self.commit_notes(ch,notes);
+                                }
+                            }
+                            if response.drag_started(){
+                                let origin=pos-response.drag_delta();
+                                let start_step=((origin.x-r.left()-64.0)/cell.x).floor().max(0.0) as usize;
+                                let start_key=83-((origin.y-r.top())/cell.y).floor().clamp(0.0,35.0) as u8;
+                                if let Some(i)=self.notes[ch].iter().rposition(|n|n.key==start_key && start_step>=n.step && start_step<n.step+n.length){
+                                    let n=self.notes[ch][i];let edge=r.left()+64.0+(n.step+n.length) as f32*cell.x;
+                                    self.note_drag=Some((ch,i,n,edge-origin.x<6.0));self.note_selected=Some((ch,i));
+                                }
+                            }
+                            if response.dragged(){
+                                if let Some((c,i,n,resize))=self.note_drag{
+                                    if c==ch && i<self.notes[ch].len(){
+                                        let dx=(response.drag_delta().x/cell.x).round() as i32;
+                                        let dy=(response.drag_delta().y/cell.y).round() as i32;
+                                        let mut notes=self.notes[ch].clone();
+                                        let mut next=n;
+                                        if resize {next.length=(n.length as i32+dx).clamp(1,(self.steps-n.step).max(1) as i32) as usize;}
+                                        else {next.step=(n.step as i32+dx).clamp(0,self.steps.saturating_sub(n.length) as i32) as usize;next.key=(n.key as i32-dy).clamp(48,83) as u8;}
+                                        if next!=notes[i]{notes[i]=next;self.commit_notes(ch,notes);}
+                                    }
+                                }
+                            }
                         }
                     }
+                    if response.drag_stopped(){self.note_drag=None;}
                 });
             });
         }
@@ -315,7 +364,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(device:&cpal::Device,con
                 Command::Active(c,v)=>{if let Some(old)=engine.set_channel_active(c,v){let _=retired.push(old);}},
                 Command::Steps(n)=>{engine.set_steps(n);},
                 Command::Mute(c,v)=>engine.set_mute(c,v), Command::Solo(c,v)=>engine.set_solo(c,v),
-                Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
+                Command::Notes(c,n)=>{engine.set_notes(c,n);}, Command::Audition(c,k,v)=>{engine.note_on(c,k,v,0.25);}, Command::Sampler(c,v)=>{engine.set_sampler(c,v);}, Command::Preview(c)=>{engine.preview(c);}, Command::Pitch(c,v)=>{engine.set_pitch(c,v);},
                 Command::Play=>engine.play(), Command::Stop=>engine.stop(), Command::Loop(v)=>engine.set_loop(v),
                 Command::Bpm(v)=>{engine.set_bpm(v);}, Command::Step(c,s,v)=>{engine.set_step(c,s,v);},
                 Command::Gain(c,v)=>{engine.set_gain(c,v);}, Command::Pan(c,v)=>{engine.set_pan(c,v);},
