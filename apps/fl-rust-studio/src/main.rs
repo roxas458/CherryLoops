@@ -273,7 +273,9 @@ impl Studio {
                     ui.add(egui::Slider::new(&mut self.scale_root,0..=11).text("Root"));
                     ui.add(egui::Slider::new(&mut self.quant_grid,1..=16).text("Quantize steps"));
                     if ui.button("Quantize").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=&mut notes[i];n.step=quantize_step(n.step,n.length,self.steps,self.quant_grid);}self.commit_notes(ch,notes);}
-                    for (label,intervals) in [("Major chord",[4u8,7]),("Minor chord",[3u8,7])]{if ui.button(label).clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=self.notes[ch][i];for interval in intervals{if n.key+interval<=108&&notes.len()<128{let mut added=n;added.key+=interval;if !notes.iter().any(|x|x.key==added.key&&x.step==added.step){notes.push(added);}}}}self.commit_notes(ch,notes);}}
+                    for (label,intervals) in [("Major chord",&[4u8,7][..]),("Minor chord",&[3u8,7][..]),("Major 7",&[4u8,7,11][..]),("Minor 7",&[3u8,7,10][..]),("Dominant 7",&[4u8,7,10][..]),("Sus4",&[5u8,7][..])]{if ui.button(label).clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=self.notes[ch][i];for &interval in intervals{if n.key+interval<=108&&notes.len()<128{let mut added=n;added.key+=interval;if !notes.iter().any(|x|x.key==added.key&&x.step==added.step){notes.push(added);}}}}self.commit_notes(ch,notes);}}
+                    if ui.button("Arpeggiate").clicked(){let mut notes=self.notes[ch].clone();let mut indices=self.multi.clone();indices.sort_by_key(|&i|(notes[i].step,notes[i].key));let mut previous=None;let mut rank=0;for i in indices{let n=&mut notes[i];if previous!=Some(n.step){previous=Some(n.step);rank=0;}n.step=(n.step+rank).min(self.steps-1);n.length=1;rank+=1;}self.commit_notes(ch,notes);}
+                    if ui.button("Humanize timing").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=&mut notes[i];let delta=((i.wrapping_mul(37)+n.key as usize)%3) as isize-1;n.step=n.step.saturating_add_signed(delta).min(self.steps.saturating_sub(n.length));}self.commit_notes(ch,notes);}
                     if ui.button("Humanize velocity").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=&mut notes[i];let delta=((i.wrapping_mul(37).wrapping_add(n.step*17+n.key as usize)%21) as f32-10.0)/100.0;n.velocity=(n.velocity+delta).clamp(0.01,1.0);}self.commit_notes(ch,notes);}
                 });
                 ui.label(format!("Channel: {}",self.names[ch]));
@@ -310,7 +312,7 @@ impl Studio {
                         let color=if black {egui::Color32::from_gray(45)} else {egui::Color32::from_gray(205)};
                         p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(if black{44.0}else{62.0},cell.y-1.0)),1.0,color);
                         p.text(egui::pos2(r.left()+4.0,y+10.0),egui::Align2::LEFT_CENTER,format!("{}{}",["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"][(key%12) as usize],key/12-1),egui::FontId::proportional(11.0),if black{egui::Color32::WHITE}else{egui::Color32::BLACK});
-                        for step in 0..self.steps {
+                        for step in self.piano_offset..self.steps.min(self.piano_offset+visible_steps+2) {
                             let x=r.left()+64.0-offset+step as f32*cell.x;
                             if x+cell.x<ui.clip_rect().left()||x>ui.clip_rect().right(){continue;}
                             grid_p.rect_filled(egui::Rect::from_min_size(egui::pos2(x,y),cell-egui::vec2(1.0,1.0)),0.0,egui::Color32::from_gray(if !in_scale(key,self.scale_root,self.scale_mode){35}else if step/4%2==0 {49} else {57}));
