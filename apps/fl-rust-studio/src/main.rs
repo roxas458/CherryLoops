@@ -1,3 +1,4 @@
+mod midi;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
 use fl_rust_audio::synth::{Synth,Wave,Filter};
@@ -19,7 +20,7 @@ enum Command {
 }
 fn main() -> eframe::Result {
     std::panic::set_hook(Box::new(|info| {let message=format!("{info}\n{}",std::backtrace::Backtrace::force_capture());eprintln!("{message}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),message);}));
-    let result=eframe::run_native("FL Rust Studio 0.3.0", eframe::NativeOptions {
+    let result=eframe::run_native("FL Rust Studio 0.4.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
@@ -177,6 +178,13 @@ impl Studio {
         let mut packed=[None;128];for (i,c) in clips.iter().take(128).enumerate(){packed[i]=Some(*c);}
         if self.send(Command::Arrangement(packed)){self.clips=clips;}
     }
+    fn import_midi(&mut self){
+        if let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file(){
+            let result=(||->Result<Vec<PianoNote>,String>{if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>8*1024*1024{return Err("MIDI file too large".into());}midi::import(&std::fs::read(&path).map_err(|e|e.to_string())?,self.steps)})();
+            match result{Ok(notes)=>{let ch=self.selected;if !self.notes[ch].is_empty()&&rfd::MessageDialog::new().set_title("Import MIDI").set_description("Replace notes in selected channel?").set_buttons(rfd::MessageButtons::YesNo).show()!=rfd::MessageDialogResult::Yes{return;}let count=notes.len();self.commit_notes(ch,notes.clone());if self.notes[ch]==notes{self.multi.clear();self.note_selected=None;self.piano_open=true;self.status=format!("Imported {count} MIDI notes");}},Err(e)=>self.status=e}
+        }
+    }
+    fn export_midi(&mut self){if let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid"]).set_file_name("pattern.mid").save_file(){match midi::export(&self.notes[self.selected],self.bpm).and_then(|bytes|std::fs::write(path,bytes).map_err(|e|e.to_string())){Ok(())=>self.status="MIDI exported".into(),Err(e)=>self.status=e}}}
     fn commit_notes(&mut self,ch:usize,notes:Vec<PianoNote>){
         let mut packed=[None;128];
         for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}
@@ -500,6 +508,8 @@ impl eframe::App for Studio {
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
                     if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
+                    if ui.button("Import MIDI into channel...").clicked(){self.import_midi();ui.close_menu();}
+                    if ui.button("Export channel MIDI...").clicked(){self.export_midi();ui.close_menu();}
                     if ui.button("Open sample folder").clicked() { self.pick_folder(); ui.close_menu(); }
                     if ui.button("Exit").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
@@ -515,7 +525,7 @@ impl eframe::App for Studio {
                     ui.checkbox(&mut self.low_performance,"Low Performance");
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
-                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.3.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.4.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
