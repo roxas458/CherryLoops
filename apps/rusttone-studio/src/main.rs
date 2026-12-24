@@ -283,6 +283,10 @@ impl eframe::App for Studio {
                     ui.add(egui::Slider::new(&mut synth.lfo_hz,0.1..=20.0).text("LFO Hz"));
                     ui.add(egui::Slider::new(&mut synth.lfo_depth,0.0..=1.0).text("Vibrato"));
                     ui.checkbox(&mut synth.unison,"Unison");
+                    ui.add(egui::Slider::new(&mut synth.width,0.0..=1.0).text("Stereo width"));
+                    ui.add(egui::Slider::new(&mut synth.glide,0.0..=2.0).text("Glide seconds"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_filter,0.0..=1.0).text("LFO cutoff"));
+                    ui.add(egui::Slider::new(&mut synth.lfo_amp,0.0..=1.0).text("LFO amplitude"));
                     ui.add(egui::Slider::new(&mut synth.detune,0.0..=50.0).text("Detune cents"));
                 });
             }
