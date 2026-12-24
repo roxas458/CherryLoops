@@ -3,15 +3,15 @@ use sampler::Sample;
 #[derive(Clone,Copy,Debug)]
 pub struct SamplerSettings {
  pub attack:f32, pub decay:f32, pub sustain:f32, pub release:f32,
- pub start:f32, pub end:f32, pub reverse:bool, pub looping:bool,
+ pub start:f32, pub end:f32, pub loop_start:f32, pub loop_end:f32, pub reverse:bool, pub looping:bool,
 }
 impl Default for SamplerSettings {
- fn default()->Self { Self{attack:0.0,decay:0.0,sustain:1.0,release:0.0,start:0.0,end:1.0,reverse:false,looping:false} }
+ fn default()->Self { Self{attack:0.0,decay:0.0,sustain:1.0,release:0.0,start:0.0,end:1.0,loop_start:0.0,loop_end:1.0,reverse:false,looping:false} }
 }
 impl SamplerSettings {
  pub fn valid(self)->bool {
  [self.attack,self.decay,self.release].iter().all(|v|(0.0..=5.0).contains(v)) &&
- (0.0..=1.0).contains(&self.sustain) && self.start>=0.0 && self.end<=1.0 && self.start<self.end
+ (0.0..=1.0).contains(&self.sustain) && self.start>=0.0 && self.end<=1.0 && self.start<self.end && self.loop_start>=0.0 && self.loop_end<=1.0 && self.loop_start<self.loop_end
  }
  fn level(self,age:f64,remaining:f64)->f32 {
  let a=self.attack as f64; let d=self.decay as f64;
@@ -45,6 +45,7 @@ struct Voice {
     pitch: f64,
     settings: SamplerSettings,
     age: f64,
+    smooth_gain:f32,
 }
 impl Engine {
     pub fn new(sample_rate: u32, bpm: f64) -> Self {
@@ -56,7 +57,7 @@ impl Engine {
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
-                frequency: [440.0, 220.0, 880.0, 660.0][i % 4], gain: 0.15, pan: 0.0, sample: None, position: None, pitch: 1.0, settings: SamplerSettings::default(), age:0.0,
+                frequency: [440.0, 220.0, 880.0, 660.0][i % 4], gain: 0.15, pan: 0.0, sample: None, position: None, pitch: 1.0, settings: SamplerSettings::default(), age:0.0, smooth_gain:0.15,
             }),
         }
     }
@@ -67,7 +68,7 @@ impl Engine {
     pub fn set_channel_active(&mut self, ch: usize, active: bool) -> Option<Sample> {
         if ch>=32 || self.active[ch]==active { return None; }
         self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
-        let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.pan=0.0; v.pitch=1.0; v.settings=SamplerSettings::default(); v.age=0.0; v.sample.take()
+        let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.smooth_gain=0.15; v.pan=0.0; v.pitch=1.0; v.settings=SamplerSettings::default(); v.age=0.0; v.sample.take()
     }
     pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
     pub fn set_solo(&mut self,ch:usize,value:bool) { if ch<32 { self.solo[ch]=value; } }
@@ -103,7 +104,7 @@ impl Engine {
     }
     pub fn preview(&mut self,ch:usize)->bool {
         if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
-        self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; true
+        self.voices[ch].position=Some(0.0); self.voices[ch].age=0.0; self.voices[ch].smooth_gain=self.voices[ch].gain; true
     }
     pub fn play(&mut self) { self.playing = true; }
     pub fn stop(&mut self) {
@@ -117,7 +118,7 @@ impl Engine {
         let step = (self.beat * 4.0).floor() as usize % self.steps;
         if self.playing && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
-                if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); voice.age=0.0; }
+                if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); voice.age=0.0; voice.smooth_gain=voice.gain; }
             }
             self.last_step = Some(step);
         }
@@ -126,6 +127,9 @@ impl Engine {
         for (i, voice) in self.voices.iter_mut().enumerate() {
             if !self.active[i] { continue; }
             let audible = !self.muted[i] && (!any_solo || self.solo[i]);
+            let target=if audible {voice.gain} else {0.0};
+            let alpha=(1.0-(-1.0/(0.005*self.sample_rate)).exp()) as f32;
+            voice.smooth_gain+=(target-voice.smooth_gain)*alpha;
             let frame = if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
                     let cfg=voice.settings;
@@ -135,19 +139,32 @@ impl Engine {
                     let span=end-start;
                     let delta=sample.rate as f64/self.sample_rate*voice.pitch;
                     if span>0.0 && (pos<span || cfg.looping) {
-                        let p=if cfg.looping {pos%span} else {pos};
+                        let lo=(cfg.loop_start as f64*span).floor();
+                        let hi=(cfg.loop_end as f64*span).ceil().min(span);
+                        let p=if cfg.looping && pos>=hi {lo+(pos-hi)%(hi-lo).max(1.0)} else {pos};
                         let index=if cfg.reverse {(end-1.0-p).max(start)} else {(start+p).min(end-1.0)};
                         let level=cfg.level(voice.age,(span-p)/delta/self.sample_rate);
                         voice.position=Some(p+delta); voice.age+=1.0/self.sample_rate;
-                        sample.frame(index).unwrap_or([0.0;2]).map(|x|x*level)
+                        let mut frame=sample.frame(index).unwrap_or([0.0;2]);
+                        if cfg.looping {
+                            let fade=(delta*self.sample_rate*0.003).min((hi-lo)*0.5);
+                            if fade>0.0 && p>=hi-fade {
+                                let w=((p-(hi-fade))/fade).clamp(0.0,1.0) as f32;
+                                let q=lo+p-(hi-fade);
+                                let j=if cfg.reverse {(end-1.0-q).max(start)} else {(start+q).min(end-1.0)};
+                                let other=sample.frame(j).unwrap_or([0.0;2]);
+                                for k in 0..2 {frame[k]=frame[k]*(1.0-w)+other[k]*w;}
+                            }
+                        }
+                        frame.map(|x|x*level)
                     } else {voice.position=None; [0.0;2]}
                 } else { [0.0; 2] }
             } else {
                 let x = (voice.phase * std::f64::consts::TAU).sin() as f32 * voice.envelope as f32;
                 [x; 2]
             };
-            mix[0] += if audible { frame[0] } else { 0.0 } * voice.gain * (1.0 - voice.pan.max(0.0));
-            mix[1] += if audible { frame[1] } else { 0.0 } * voice.gain * (1.0 + voice.pan.min(0.0));
+            mix[0] += if audible { frame[0] } else { 0.0 } * voice.smooth_gain * (1.0 - voice.pan.max(0.0));
+            mix[1] += if audible { frame[1] } else { 0.0 } * voice.smooth_gain * (1.0 + voice.pan.min(0.0));
             voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
             voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
         }
