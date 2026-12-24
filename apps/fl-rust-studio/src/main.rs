@@ -24,7 +24,7 @@ enum Command {
 }
 fn main() -> eframe::Result {
     std::panic::set_hook(Box::new(|info| {let message=format!("{info}\n{}",std::backtrace::Backtrace::force_capture());eprintln!("{message}");let _=std::fs::write(std::env::temp_dir().join("FLRust-crash.log"),message);}));
-    let result=eframe::run_native("FL Rust Studio 0.4.0", eframe::NativeOptions {
+    let result=eframe::run_native("FL Rust Studio 0.5.0", eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]),
         ..Default::default()
     }, Box::new(|cc| {
@@ -239,13 +239,13 @@ impl Studio {
     }
     fn history(&mut self,redo:bool){let source=if redo{&mut self.redo}else{&mut self.undo};let Some((id,ch,notes))=source.pop()else{return;};if id!=self.pattern_id{source.push((id,ch,notes));return;}let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){let old=std::mem::replace(&mut self.notes[ch],notes);if redo{self.undo.push((id,ch,old));}else{self.redo.push((id,ch,old));}self.note_selected=None;}else{if redo{self.redo.push((id,ch,notes));}else{self.undo.push((id,ch,notes));}}}
     fn mixer_ui(&mut self,ui:&mut egui::Ui){
-                ui.checkbox(&mut self.mixer_docked,"Dock");if !self.mixer_docked{ui.checkbox(&mut self.mixer_pin,"Lock position");}
+                ui.horizontal(|ui|{ui.label(egui::RichText::new("MIXER").strong());ui.checkbox(&mut self.mixer_docked,"Dock");if !self.mixer_docked{ui.checkbox(&mut self.mixer_pin,"Lock position");}ui.label("Master + 32 inserts");});ui.separator();
                 egui::ScrollArea::horizontal().show(ui,|ui|{
                     ui.horizontal_top(|ui|{
                         for bus in std::iter::once(32).chain(0..32){
                             let mut strip=self.mixer[bus];let mut changed=false;
                             ui.group(|ui|{ui.vertical(|ui|{
-                                ui.set_width(100.0);
+                                ui.set_width(84.0);
                                 ui.label(egui::RichText::new(if bus==32{"Master".into()}else{format!("Insert {}",bus+1)}).strong().color(if bus==32{egui::Color32::GOLD}else if self.routing[self.selected]==bus{egui::Color32::LIGHT_GREEN}else{egui::Color32::LIGHT_GRAY}));
                                 ui.horizontal(|ui|{
                                     let mut db=20.0*strip.gain.max(0.001).log10();
@@ -293,7 +293,7 @@ impl Studio {
                     if ui.button("Humanize timing").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=&mut notes[i];let delta=((i.wrapping_mul(37)+n.key as usize)%3) as isize-1;n.step=n.step.saturating_add_signed(delta).min(self.steps.saturating_sub(n.length));}self.commit_notes(ch,notes);}
                     if ui.button("Humanize velocity").clicked(){let mut notes=self.notes[ch].clone();for &i in &self.multi{let n=&mut notes[i];let delta=((i.wrapping_mul(37).wrapping_add(n.step*17+n.key as usize)%21) as f32-10.0)/100.0;n.velocity=(n.velocity+delta).clamp(0.01,1.0);}self.commit_notes(ch,notes);}
                 });
-                ui.label(format!("Channel: {}",self.names[ch]));
+                ui.horizontal(|ui|{ui.label(egui::RichText::new(format!("Piano roll — {}",self.names[ch])).strong().color(egui::Color32::LIGHT_GREEN));ui.label(format!("{} notes · {} selected",self.notes[ch].len(),self.multi.len()));});
                 if let Some((c,i))=self.note_selected {
                     if c==ch && i<self.notes[ch].len(){
                         let mut notes=self.notes[ch].clone();
@@ -313,7 +313,6 @@ impl Studio {
                 let offset=self.piano_offset as f32*cell.x;
                 let grid_height=(ui.available_height()-132.0).max(100.0);
                 egui::ScrollArea::vertical().id_salt("piano_vertical").max_height(grid_height).show(ui,|ui|{
-                    ui.allocate_space(egui::vec2(80.0+4096.0*w,18.0));
                     let (r,response)=ui.allocate_exact_size(egui::vec2(ui.available_width().max(65.0),88.0*cell.y),egui::Sense::click_and_drag());
                     let grid_clip=egui::Rect::from_min_max(egui::pos2(r.left()+64.0,r.top()),r.max).intersect(ui.clip_rect());
                     let grid_p=ui.painter().with_clip_rect(grid_clip);
@@ -460,7 +459,7 @@ impl Studio {
                     if ui.selectable_label(self.solo[ch],"S").clicked() && self.send(Command::Solo(ch,solo)) { self.solo[ch]=solo; }
                     for step in 0..self.steps {
                         let active=self.pattern[ch][step];
-                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(176,99,108) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(81,66,72) };
+                        let color=if current == step as u32 + 1 { egui::Color32::from_rgb(190,130,45) } else if active { egui::Color32::from_rgb(205,121,77) } else if step/4%2==0 { egui::Color32::DARK_GRAY } else { egui::Color32::from_rgb(65,76,80) };
                         if ui.add(egui::Button::new("").fill(color).min_size(egui::vec2(if self.rack_compact{13.0}else{20.0},if self.rack_compact{18.0}else{23.0}))).clicked() && self.send(Command::Step(ch,step,!active)) { self.pattern[ch][step]=!active; }
                     }
                     let mut gain=self.gain[ch];
@@ -472,7 +471,7 @@ impl Studio {
             });
             if self.rack_compact{return;}
             ui.separator();
-            ui.label("Click a channel name to load a WAV file.");
+            ui.label(egui::RichText::new("CHANNEL SETTINGS").strong());ui.small("Click a channel name to load WAV; drag samples from Browser.");
             ui.horizontal(|ui|{
                 let ch=self.selected;let mut bus=self.routing[ch];
                 egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
@@ -587,7 +586,7 @@ impl eframe::App for Studio {
                     ui.checkbox(&mut self.low_performance,"Low Performance");
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
-                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.4.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.5.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
@@ -629,7 +628,7 @@ impl eframe::App for Studio {
                 if self.browser_tab==0||self.browser_tab==2{ui.collapsing("Instruments",|ui|{if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}});}
                 if self.browser_tab==0||self.browser_tab==3{
                 ui.separator();
-                ui.horizontal(|ui|{if ui.button("Open folder").clicked(){self.pick_folder();self.browser_cache.clear();}if ui.button("Refresh").clicked(){self.browser_cache.clear();}});
+                ui.horizontal(|ui|{if ui.button("Open folder").clicked(){self.pick_folder();self.browser_cache.clear();}if ui.button("Refresh").clicked(){self.browser_cache.clear();}if ui.button("Clear search").clicked(){self.search.clear();}});
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
                 ui.label(format!("Load into channel {}",self.selected+1));
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
@@ -890,7 +889,7 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  }
  let rows=cache[root].clone();
  for (path,name,lower,dir) in rows.iter().filter(|row|row.3||row.2.contains(search)){
- if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
+ if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).default_open(!search.is_empty() && depth<2).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
  else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview WAV").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
  }
 }
