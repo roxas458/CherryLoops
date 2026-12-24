@@ -22,6 +22,7 @@ struct Voice {
     pan: f32,
     sample: Option<Sample>,
     position: Option<f64>,
+    pitch: f64,
 }
 impl Engine {
     pub fn new(sample_rate: u32, bpm: f64) -> Self {
@@ -33,7 +34,7 @@ impl Engine {
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
-                frequency: [440.0, 220.0, 880.0, 660.0][i % 4], gain: 0.15, pan: 0.0, sample: None, position: None,
+                frequency: [440.0, 220.0, 880.0, 660.0][i % 4], gain: 0.15, pan: 0.0, sample: None, position: None, pitch: 1.0,
             }),
         }
     }
@@ -44,7 +45,7 @@ impl Engine {
     pub fn set_channel_active(&mut self, ch: usize, active: bool) -> Option<Sample> {
         if ch>=32 || self.active[ch]==active { return None; }
         self.active[ch]=active; self.pattern[ch]=[false;64]; self.muted[ch]=false; self.solo[ch]=false;
-        let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.pan=0.0; v.sample.take()
+        let v=&mut self.voices[ch]; v.position=None; v.envelope=0.0; v.phase=0.0; v.gain=0.15; v.pan=0.0; v.pitch=1.0; v.sample.take()
     }
     pub fn set_mute(&mut self,ch:usize,value:bool) { if ch<32 { self.muted[ch]=value; } }
     pub fn set_solo(&mut self,ch:usize,value:bool) { if ch<32 { self.solo[ch]=value; } }
@@ -70,6 +71,14 @@ impl Engine {
         if channel >= 32 || !self.active[channel] || !(-1.0..=1.0).contains(&pan) { return false; }
         self.voices[channel].pan = pan; true
     }
+    pub fn set_pitch(&mut self,ch:usize,semitones:f32)->bool {
+        if ch>=32 || !self.active[ch] || !(-24.0..=24.0).contains(&semitones) { return false; }
+        self.voices[ch].pitch=2_f64.powf(semitones as f64/12.0); true
+    }
+    pub fn preview(&mut self,ch:usize)->bool {
+        if ch>=32 || !self.active[ch] || self.voices[ch].sample.is_none() { return false; }
+        self.voices[ch].position=Some(0.0); true
+    }
     pub fn play(&mut self) { self.playing = true; }
     pub fn stop(&mut self) {
         self.playing = false; self.beat = 0.0; self.last_step = None;
@@ -78,10 +87,9 @@ impl Engine {
     pub fn set_loop(&mut self, looping: bool) { self.looping = looping; }
     pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
     pub fn next_frame(&mut self) -> [f32; 2] {
-        if !self.playing { return [0.0; 2]; }
-        if !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
+        if self.playing && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
         let step = (self.beat * 4.0).floor() as usize % self.steps;
-        if self.last_step != Some(step) {
+        if self.playing && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
                 if self.active[i] && self.pattern[i][step] { voice.phase = 0.0; voice.envelope = 1.0; voice.position = Some(0.0); }
             }
@@ -95,7 +103,7 @@ impl Engine {
             let frame = if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
                     if let Some(frame) = sample.frame(pos) {
-                        voice.position = Some(pos + sample.rate as f64 / self.sample_rate);
+                        voice.position = Some(pos + sample.rate as f64 / self.sample_rate * voice.pitch);
                         frame
                     } else { voice.position = None; [0.0; 2] }
                 } else { [0.0; 2] }
@@ -108,7 +116,7 @@ impl Engine {
             voice.phase = (voice.phase + voice.frequency / self.sample_rate).fract();
             voice.envelope = (voice.envelope - 1.0 / (0.04 * self.sample_rate)).max(0.0);
         }
-        self.beat += self.bpm / (60.0 * self.sample_rate);
+        if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
         mix.map(|x| x.clamp(-1.0, 1.0))
     }
     pub fn current_step(&self) -> Option<usize> { if self.playing { self.last_step } else { None } }
@@ -170,5 +178,13 @@ mod dynamic_tests {
  use super::*;
  #[test] fn dynamic_channel_and_solo() {
  let mut e=Engine::new(48000,120.0); e.set_channel_active(4,true); assert!(e.set_steps(64)); assert!(e.set_step(4,63,true)); e.set_step(4,0,true); e.set_sample(4,Sample{frames:vec![[1.0;2];4],rate:48000}); e.set_solo(4,true); assert_eq!(e.next_frame(),[0.15;2]); e.set_mute(4,true); assert_eq!(e.next_frame(),[0.0;2]); assert!(e.set_channel_active(4,false).is_some()); assert!(!e.set_step(4,0,true));
+ }
+}
+
+#[cfg(test)]
+mod preview_tests {
+ use super::*;
+ #[test] fn preview_without_transport_and_pitch() {
+ let mut e=Engine::new(48000,120.0); e.stop(); e.set_sample(0,Sample{frames:vec![[0.0;2],[0.5;2],[1.0;2]],rate:48000}); assert!(e.set_pitch(0,12.0)); assert!(e.preview(0)); assert_eq!(e.next_frame(),[0.0;2]); assert_eq!(e.next_frame(),[0.15;2]); assert_eq!(e.next_frame(),[0.0;2]); assert_eq!(e.beat(),0.0); assert!(!e.set_pitch(0,f32::NAN));
  }
 }
