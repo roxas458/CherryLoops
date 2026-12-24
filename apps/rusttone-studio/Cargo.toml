@@ -1,0 +1,9 @@
+[package]
+name = "rusttone-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cpal.workspace = true
+rusttone-audio = { path = "../../crates/rusttone-audio" }
