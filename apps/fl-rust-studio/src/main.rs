@@ -199,6 +199,24 @@ impl Studio {
         else if kind==128||kind==144{if let Some((ch,start,velocity,started))=self.midi_held.remove(&(channel,key)){if self.midi_sustain[channel as usize]{if !self.midi_deferred.contains(&(channel,ch,key)){self.midi_deferred.push((channel,ch,key));}}else{self.send(Command::LiveOff(ch,key));}if self.midi_record&&(21..=108).contains(&key)&&self.notes[ch].len()<128{let (start,length)=midi_record_grid(start,stamp.saturating_sub(started),self.bpm,self.midi_latency_ms,self.steps);let mut notes=self.notes[ch].clone();notes.push(PianoNote{key,step:start,length,velocity});self.commit_notes(ch,notes);}}}
         }
     }
+    fn import_composition(&mut self){
+        let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file()else{return;};
+        let result=(||->Result<(),String>{
+            if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>8*1024*1024{return Err("MIDI file too large".into());}
+            let bytes=std::fs::read(&path).map_err(|e|e.to_string())?;
+            let (names,bank)=midi::split_composition(&bytes)?;
+            let tempo=tempo_map::from_midi(&bytes)?;
+            if !self.confirm_replace(){return Ok(());}
+            let mut p=self.project_data();
+            p.tempo_map=tempo;p.bpm=tempo_map::bpm_at(&p.tempo_map,0,120.0);
+            p.patterns=bank.iter().map(|pat|ProjectPattern{steps:pat.steps,triggers:pat.triggers.iter().map(|r|r.to_vec()).collect(),notes:pat.notes.iter().map(|r|r.iter().flatten().copied().collect()).collect()}).collect();
+            p.pattern_names=(0..bank.len()).map(|i|format!("MIDI {:02}",i+1)).collect();
+            p.clips=(0..bank.len()).map(|i|Clip{pattern:i,start:i*64,track:0}).collect();
+            p.names=(0..32).map(|i|names.get(i).cloned().unwrap_or_else(||format!("Channel {}",i+1))).collect();
+            p.active=(0..32).map(|i|i<names.len()).collect();p.drums=vec![None;32];p.sample_paths=vec![None;32];p.synths=vec![None;32];p.pitch=vec![0.0;32];p.muted=vec![false;32];p.solo=vec![false;32];p.gain=vec![0.15;32];p.pan=vec![0.0;32];p.sampler=vec![SamplerSettings::default();32];
+            self.restore_project(p,&path)?;self.project_path=None;self.saved_snapshot=None;self.status="MIDI composition imported; save as a new project".into();Ok(())
+        })();if let Err(e)=result{self.status=e;}
+    }
     fn import_midi_tracks(&mut self){
         let Some(path)=rfd::FileDialog::new().add_filter("MIDI",&["mid","midi"]).pick_file()else{return;};
         let result=(||->Result<_,String>{if std::fs::metadata(&path).map_err(|e|e.to_string())?.len()>8*1024*1024{return Err("MIDI file too large".into());}midi::import_tracks(&std::fs::read(path).map_err(|e|e.to_string())?,self.steps)})();
@@ -556,6 +574,7 @@ impl eframe::App for Studio {
                     if ui.button("Open Project...").clicked(){self.open_project();ui.close_menu();}
                     if ui.button("Save Project").clicked(){self.save_project(false);ui.close_menu();}
                     if ui.button("Save Project As...").clicked(){self.save_project(true);ui.close_menu();}
+                    if ui.button("Import MIDI composition...").clicked(){self.import_composition();ui.close_menu();}
                     if ui.button("Import MIDI tracks...").clicked(){self.import_midi_tracks();ui.close_menu();}
                     if ui.button("Import MIDI into channel...").clicked(){self.import_midi();ui.close_menu();}
                     if ui.button("Export channel MIDI...").clicked(){self.export_midi();ui.close_menu();}
