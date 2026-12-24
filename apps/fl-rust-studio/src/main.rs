@@ -36,7 +36,7 @@ fn main() -> eframe::Result {
 }
 enum Retired { Sample(Sample), Effect(Processor) }
 struct Studio {
-    rack_open:bool,synth_open:bool,piano_zoom:f32,piano_tool:usize,
+    rack_open:bool,synth_open:bool,low_performance:bool,browser_tab:usize,piano_zoom:f32,piano_tool:usize,
     synths:[Option<Synth>;32],
     effects:[[Fx;8];33],fx_editor:Option<(usize,usize)>,
     mixer_open:bool, mixer:[MixerStrip;33], routing:[usize;32],
@@ -70,7 +70,7 @@ impl Studio {
         };
         let mut pattern = [[false;64];32];
         for i in [0,4,8,12] { pattern[0][i] = true; }
-        Self { rack_open:false,synth_open:false,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
+        Self { rack_open:false,synth_open:false,low_performance:false,browser_tab:0,piano_zoom:1.0,piano_tool:0,synths:[None;32],effects:[[Fx::default();8];33],fx_editor:None,mixer_open:false,mixer:[MixerStrip::default();33],routing:std::array::from_fn(|i|i),playlist:true,song:false,bank:vec![Pattern::default()],pattern_names:vec!["Pattern 01".into()],pattern_id:0,clips:Vec::new(),timeline_zoom:12.0,clip_drag:None,note_selected:None,note_drag:None,piano_open:false, notes:std::array::from_fn(|_|Vec::new()), note_length:1, note_velocity:0.8, settings:[SamplerSettings::default();32], info:[(0,0);32], pitch:[0.0;32], search:String::new(), waves: std::array::from_fn(|_| Vec::new()), folder: None, files: Vec::new(), selected: 0, browser: true, zoom: 1.0, meter, tx, retired, _stream: stream, pattern, active: std::array::from_fn(|i| i<4), muted:[false;32], solo:[false;32], steps:16, gain: [0.15;32], pan: [0.0;32],
             bpm:120.0, looping:true, names: std::array::from_fn(|i| format!("Channel {}",i+1)), status }
     }
     fn pick_folder(&mut self) {
@@ -146,6 +146,7 @@ impl eframe::App for Studio {
                 });
                 ui.menu_button("View", |ui| { ui.checkbox(&mut self.browser,"Sample browser"); });
                 ui.menu_button("Options", |ui| {
+                    ui.checkbox(&mut self.low_performance,"Low Performance");
                     if ui.add(egui::Slider::new(&mut self.zoom,0.8..=1.6).text("UI scale")).changed() { ctx.set_zoom_factor(self.zoom); }
                 });
                 ui.menu_button("Help", |ui| { ui.label("FL Rust Studio 0.2.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
@@ -154,17 +155,17 @@ impl eframe::App for Studio {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
 
             ui.horizontal(|ui| {
-                if ui.button("▶ Play").clicked() && self.save_pattern() { self.send(Command::Play); }
+                if toolbar_icon(ui,0,false,"Play").clicked() && self.save_pattern() { self.send(Command::Play); }
                 for song in [false,true] {
                     if ui.selectable_label(self.song==song,if song {"Song"}else{"Pattern"}).clicked() && self.save_pattern() && self.send(Command::Song(song)){self.song=song;}
                 }
-                if ui.button("Playlist").clicked(){self.playlist=true;} if ui.button("Channel Rack").clicked(){self.rack_open=!self.rack_open;} if ui.button("Piano Roll").clicked(){self.piano_open=true;} if ui.button("Mixer").clicked(){self.mixer_open=true;} if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}
-                if ui.button("■ Stop").clicked() { self.send(Command::Stop); }
+                if toolbar_icon(ui,2,true,"Playlist (F5)").clicked(){self.playlist=true;} if toolbar_icon(ui,3,self.rack_open,"Channel Rack (F6)").clicked(){self.rack_open=!self.rack_open;} if toolbar_icon(ui,4,self.piano_open,"Piano Roll (F7)").clicked(){self.piano_open=!self.piano_open;} if toolbar_icon(ui,5,self.mixer_open,"Mixer (F9)").clicked(){self.mixer_open=!self.mixer_open;} if toolbar_icon(ui,6,self.synth_open,"FL Rust Synth").clicked(){self.synth_open=!self.synth_open;}
+                if toolbar_icon(ui,1,false,"Stop").clicked() { self.send(Command::Stop); }
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping,"Loop").changed() && self.send(Command::Loop(looping)) { self.looping=looping; }
                 let step=self.meter.step.load(Ordering::Relaxed).saturating_sub(1);
                 let secs=step as f64*15.0/self.bpm;
-                ui.monospace(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64));
+                ui.label(egui::RichText::new(format!("{:02}:{:02}.{:03}",secs as u64/60,secs as u64%60,(secs.fract()*1000.0) as u64)).monospace().size(24.0).color(egui::Color32::from_rgb(190,215,220)));
                 let mut bpm = self.bpm;
                 if ui.add(egui::DragValue::new(&mut bpm).range(20.0..=300.0).suffix(" BPM")).changed() && self.send(Command::Bpm(bpm)) { self.bpm=bpm; }
             });
@@ -172,8 +173,12 @@ impl eframe::App for Studio {
         if self.browser {
             egui::SidePanel::left("browser").default_width(240.0).resizable(true).show(ctx, |ui| {
                 ui.label(egui::RichText::new("Browser").strong());
+                ui.horizontal_wrapped(|ui|{for (i,name) in ["All","Project","Instruments","Sounds"].into_iter().enumerate(){ui.selectable_value(&mut self.browser_tab,i,name);}});
+                if self.browser_tab==0||self.browser_tab==1{
                 ui.collapsing("Current project",|ui|{ui.label(format!("{} patterns",self.bank.len()));ui.label(format!("{} channels",self.active.iter().filter(|v|**v).count()));});
-                ui.collapsing("Instruments",|ui|{if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}});
+                }
+                if self.browser_tab==0||self.browser_tab==2{ui.collapsing("Instruments",|ui|{if ui.button("FL Rust Synth").clicked(){self.synth_open=true;}});}
+                if self.browser_tab==0||self.browser_tab==3{
                 ui.separator();
                 if ui.button("Open folder").clicked() { self.pick_folder(); }
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
@@ -185,7 +190,7 @@ impl eframe::App for Studio {
                         browser_tree(ui,root,&self.search,0,&mut load);
                     }
                 });
-                if let Some(path)=load { self.load_sample(self.selected,path); }
+                if let Some(path)=load { self.load_sample(self.selected,path); }}
             });
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| { ui.label(&self.status); });
@@ -487,6 +492,7 @@ impl eframe::App for Studio {
                     for row in 0..88 {
                         let key=108-row as u8;
                         let y=r.top()+row as f32*cell.y;
+                        if y+cell.y<ui.clip_rect().top()||y>ui.clip_rect().bottom(){continue;}
                         let black=[1,3,6,8,10].contains(&(key%12));
                         let color=if black {egui::Color32::from_gray(45)} else {egui::Color32::from_gray(205)};
                         p.rect_filled(egui::Rect::from_min_size(egui::pos2(r.left(),y),egui::vec2(62.0,cell.y-1.0)),0.0,color);
@@ -557,13 +563,14 @@ impl eframe::App for Studio {
             });
         }
         self.piano_open=open;
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if self.low_performance{150}else if self.meter.step.load(Ordering::Relaxed)==0{100}else{33}));
     }
 }
 fn audio(rx: Consumer<Command>, retired: Producer<Retired>, meter: Arc<Meter>) -> Result<cpal::Stream, Box<dyn std::error::Error>> {
     let device=cpal::default_host().default_output_device().ok_or("No audio output device")?;
     let supported=device.default_output_config()?;
     let config=supported.config();
+    meter.rate.store(config.sample_rate.0,Ordering::Relaxed);
     meter.rate.store(config.sample_rate.0,Ordering::Relaxed);
     let stream=match supported.sample_format() {
         cpal::SampleFormat::F32=>output::<f32>(&device,&config,rx,retired,meter)?,
@@ -656,4 +663,9 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  else if kind.is_file()&&path.extension().is_some_and(|e|e.eq_ignore_ascii_case("wav"))&&name.to_lowercase().contains(&search.to_lowercase()){
  let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*load=Some(path.clone());}response.dnd_set_drag_payload(path);
  }}
+}
+
+fn toolbar_icon(ui:&mut egui::Ui,kind:usize,active:bool,tip:&str)->egui::Response{
+ let (r,response)=ui.allocate_exact_size(egui::vec2(29.0,29.0),egui::Sense::click());let p=ui.painter();let color=egui::Color32::from_gray(220);let s=egui::Stroke::new(1.5,color);p.rect_filled(r,3.0,if active{egui::Color32::from_rgb(154,75,92)}else if response.hovered(){egui::Color32::from_gray(75)}else{egui::Color32::from_gray(48)});let q=|x:f32,y:f32|r.min+egui::vec2(x,y);
+ match kind{0=>{p.add(egui::Shape::convex_polygon(vec![q(10.0,7.0),q(10.0,22.0),q(22.0,14.5)],color,egui::Stroke::NONE));},1=>{p.rect_filled(egui::Rect::from_min_max(q(9.0,9.0),q(20.0,20.0)),1.0,color);},2|3=>{for i in 0..3{let y=8.0+i as f32*6.0;p.line_segment([q(6.0,y),q(23.0,y)],s);if kind==3{p.rect_filled(egui::Rect::from_min_size(q(8.0+i as f32*5.0,y-2.0),egui::vec2(4.0,4.0)),0.0,color);}}},4=>{for i in 0..4{let x=6.0+i as f32*5.0;p.line_segment([q(x,6.0),q(x,23.0)],s);}p.line_segment([q(6.0,23.0),q(21.0,23.0)],s);},5=>{for i in 0..3{let x=8.0+i as f32*6.0;let y=9.0+i as f32*4.0;p.line_segment([q(x,5.0),q(x,24.0)],s);p.rect_filled(egui::Rect::from_center_size(q(x,y),egui::vec2(5.0,4.0)),1.0,color);}},_=>{p.add(egui::Shape::line((0..21).map(|i|q(4.0+i as f32,14.0+(i as f32*0.65).sin()*7.0)).collect(),s));}}response.on_hover_text(tip)
 }
