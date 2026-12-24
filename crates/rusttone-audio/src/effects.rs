@@ -3,10 +3,11 @@ pub enum Kind { Empty, Reverb, Delay, Compressor, Limiter, LowPass, HighPass }
 #[derive(Clone,Copy,Debug)]
 pub struct Fx {pub kind:Kind,pub enabled:bool,pub wet:f32,pub amount:f32}
 impl Default for Fx {fn default()->Self{Self{kind:Kind::Empty,enabled:true,wet:0.5,amount:0.5}}}
-pub struct Processor {buffer:Vec<[f32;2]>,cursor:usize,low:[f32;2],env:f32}
+pub struct Processor {buffer:Vec<[f32;2]>,cursor:usize,previous:Kind,low:[f32;2],env:f32}
 impl Processor {
- pub fn new(rate:u32)->Self{Self{buffer:vec![[0.0;2];(rate as usize).max(1)],cursor:0,low:[0.0;2],env:0.0}}
+ pub fn new(rate:u32)->Self{Self{buffer:vec![[0.0;2];(rate as usize).max(1)],cursor:0,previous:Kind::Empty,low:[0.0;2],env:0.0}}
  pub fn process(&mut self,x:[f32;2],fx:Fx,rate:f32)->[f32;2]{
+ if fx.kind!=self.previous { self.previous=fx.kind; self.low=[0.0;2]; self.env=0.0; self.cursor=0; self.buffer.fill([0.0;2]); }
  if !fx.enabled || fx.kind==Kind::Empty{return x;}
  let a=fx.amount.clamp(0.0,1.0);let mut y=x;
  match fx.kind {
@@ -36,3 +37,10 @@ impl Processor {
  }
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn limiter_and_bypass(){let mut p=Processor::new(48000);let mut f=Fx{kind:Kind::Limiter,wet:1.0,amount:1.0,enabled:true};assert!((p.process([1.0,-0.5],f,48000.0)[0]-0.1).abs()<1e-6);f.enabled=false;assert_eq!(p.process([1.0,-0.5],f,48000.0),[1.0,-0.5]);}#[test]fn delay_impulse(){let mut p=Processor::new(1000);let f=Fx{kind:Kind::Delay,wet:1.0,amount:0.0,enabled:true};assert_eq!(p.process([1.0;2],f,1000.0),[0.0;2]);for _ in 1..50{p.process([0.0;2],f,1000.0);}assert_eq!(p.process([0.0;2],f,1000.0),[1.0;2]);}}
+
+#[cfg(test)]mod stability_tests{use super::*;
+#[test]fn dry_is_identity(){for kind in [Kind::Reverb,Kind::Delay,Kind::Compressor,Kind::Limiter,Kind::LowPass,Kind::HighPass]{let mut p=Processor::new(48000);assert_eq!(p.process([0.3,-0.7],Fx{kind,wet:0.0,..Default::default()},48000.0),[0.3,-0.7]);}}
+#[test]fn filters_dc(){for kind in [Kind::LowPass,Kind::HighPass]{let mut p=Processor::new(48000);let mut y=[0.0;2];for _ in 0..48000{y=p.process([0.5;2],Fx{kind,wet:1.0,..Default::default()},48000.0);}let expected=if kind==Kind::LowPass{0.5}else{0.0};assert!((y[0]-expected).abs()<0.001);}}
+#[test]fn compressor_reduces_sustained_peak(){let mut p=Processor::new(48000);let mut y=[0.0;2];for _ in 0..48000{y=p.process([1.0;2],Fx{kind:Kind::Compressor,wet:1.0,amount:1.0,enabled:true},48000.0);}assert!(y[0]>0.0&&y[0]<0.5);}
+#[test]fn reverb_tail_is_finite(){let mut p=Processor::new(1000);let f=Fx{kind:Kind::Reverb,wet:1.0,amount:0.5,enabled:true};p.process([1.0;2],f,1000.0);let mut peak=0.0_f32;for _ in 0..2000{for x in p.process([0.0;2],f,1000.0){assert!(x.is_finite());peak=peak.max(x.abs());}}assert!(peak>0.0);}
+}
