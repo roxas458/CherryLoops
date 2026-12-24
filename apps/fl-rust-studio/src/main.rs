@@ -1012,21 +1012,21 @@ impl Studio{
  for to in 0..32{if to==from{continue;}ui.horizontal(|ui|{
  let old=self.sends[from][to];let mut gain=old;let mut enabled=old>0.0;
  if ui.checkbox(&mut enabled,format!("{} {}",tr(ru,"Insert","Канал"),to+1)).changed(){gain=if enabled{1.0}else{0.0};}
- if enabled{routing_cable(ui);send_knob(ui,&mut gain);let mut pre=self.pre_masks[from]&(1u32<<to)!=0;if ui.checkbox(&mut pre,"Pre").on_hover_text(tr(ru,"Pre-fader send","Посыл до фейдера")).changed()&&self.send(Command::SendPre(from,to,pre)){self.record_routing(RoutingEdit::Pre(from,to,!pre,pre));if pre{self.pre_masks[from]|=1u32<<to;}else{self.pre_masks[from]&=!(1u32<<to);}}}
+ let mut merge=false;if enabled{routing_cable(ui);merge=send_knob(ui,&mut gain).0;let mut pre=self.pre_masks[from]&(1u32<<to)!=0;if ui.checkbox(&mut pre,"Pre").on_hover_text(tr(ru,"Pre-fader send","Посыл до фейдера")).changed()&&self.send(Command::SendPre(from,to,pre)){self.record_routing(RoutingEdit::Pre(from,to,!pre,pre));if pre{self.pre_masks[from]|=1u32<<to;}else{self.pre_masks[from]&=!(1u32<<to);}}}
  if gain!=old{let mut seen=0u32;let mut pending=1u32<<to;while pending!=0{let k=pending.trailing_zeros() as usize;pending&=pending-1;if seen&(1u32<<k)!=0{continue;}seen|=1u32<<k;for j in 0..32{if self.sends[k][j]>0.0&&seen&(1u32<<j)==0{pending|=1u32<<j;}}}
- if gain>0.0&&seen&(1u32<<from)!=0{self.status=tr(ru,"Routing cycle rejected","Циклическое соединение отклонено").into();}else if self.send(Command::Send(from,to,gain)){self.record_routing(RoutingEdit::Send(from,to,old,gain));self.sends[from][to]=gain;}
+ if gain>0.0&&seen&(1u32<<from)!=0{self.status=tr(ru,"Routing cycle rejected","Циклическое соединение отклонено").into();}else if self.send(Command::Send(from,to,gain)){if !merge||!merge_send_edit(&mut self.routing_undo,from,to,old,gain){self.record_routing(RoutingEdit::Send(from,to,old,gain));}self.routing_redo.clear();self.sends[from][to]=gain;}
  }
  });}
  });});
  }
 }
 
-fn send_knob(ui:&mut egui::Ui,gain:&mut f32){
+fn send_knob(ui:&mut egui::Ui,gain:&mut f32)->(bool,bool){
  let (r,response)=ui.allocate_exact_size(egui::vec2(34.0,34.0),egui::Sense::click_and_drag());
  if response.dragged(){*gain=(*gain-ui.input(|i|i.pointer.delta().y)*0.008).clamp(0.0,1.0);}
  if response.double_clicked(){*gain=1.0;}
  let p=ui.painter();let c=r.center();p.circle_filled(c,14.0,ui.visuals().widgets.inactive.bg_fill);p.circle_stroke(c,14.0,egui::Stroke::new(1.0,ui.visuals().widgets.inactive.fg_stroke.color));
- let angle=std::f32::consts::PI*(0.75+1.5**gain);p.line_segment([c,c+egui::vec2(angle.cos(),angle.sin())*11.0],egui::Stroke::new(2.0,egui::Color32::LIGHT_GREEN));response.on_hover_text(format!("{:.0}%",*gain*100.0));
+ let angle=std::f32::consts::PI*(0.75+1.5**gain);p.line_segment([c,c+egui::vec2(angle.cos(),angle.sin())*11.0],egui::Stroke::new(2.0,egui::Color32::LIGHT_GREEN));let state=(response.dragged()&&!response.drag_started(),response.drag_stopped());response.on_hover_text(format!("{:.0}%",*gain*100.0));state
 }
 impl Studio{
  fn routing_graph(&mut self,ui:&mut egui::Ui,from:usize){
@@ -1052,4 +1052,13 @@ impl Studio{
  let ok=match e.clone(){RoutingEdit::Notes(id,ch,old,new)=>{if id!=self.pattern_id{self.status="Select the edited pattern before undo/redo".into();false}else{let notes=if redo{new}else{old};let mut packed=[None;128];for (i,n) in notes.iter().take(128).enumerate(){packed[i]=Some(*n);}if self.send(Command::Notes(ch,packed)){self.notes[ch]=notes;self.note_selected=None;true}else{false}}},RoutingEdit::Name(i,old,new)=>{self.bus_names[i]=if redo{new}else{old};true},RoutingEdit::Color(i,old,new)=>{self.bus_colors[i]=if redo{new}else{old};true},RoutingEdit::Group(i,old,new)=>{self.bus_groups[i]=if redo{new}else{old};true},RoutingEdit::Pre(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SendPre(i,j,v)){if v{self.pre_masks[i]|=1u32<<j;}else{self.pre_masks[i]&=!(1u32<<j);}true}else{false}},RoutingEdit::Safe(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::SoloSafe(i,v)){self.solo_safe[i]=v;true}else{false}},RoutingEdit::Send(i,j,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Send(i,j,v)){self.sends[i][j]=v;true}else{false}},RoutingEdit::Direct(i,old,new)=>{let v=if redo{new}else{old};if self.send(Command::Direct(i,v)){self.direct[i]=v;true}else{false}}};
  if ok{if redo{self.routing_redo.pop();self.routing_undo.push(e);}else{self.routing_undo.pop();self.routing_redo.push(e);}}
  }
+}
+
+fn merge_send_edit(history:&mut [RoutingEdit],from:usize,to:usize,old:f32,new:f32)->bool{
+ if let Some(RoutingEdit::Send(i,j,_,last))=history.last_mut(){if *i==from&&*j==to&&*last==old{*last=new;return true;}}false
+}
+#[cfg(test)]
+mod routing_history_tests{
+ use super::*;
+ #[test]fn continuous_send_drag_preserves_original_value(){let mut h=vec![RoutingEdit::Send(0,1,0.2,0.3)];assert!(merge_send_edit(&mut h,0,1,0.3,0.8));assert!(matches!(&h[0],RoutingEdit::Send(0,1,a,b) if *a==0.2&&*b==0.8));assert!(!merge_send_edit(&mut h,0,2,0.8,0.9));}
 }
