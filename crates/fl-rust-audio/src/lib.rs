@@ -216,10 +216,11 @@ impl Engine {
     pub fn next_sample(&mut self) -> f32 { let [l,r] = self.next_frame(); (l+r)*0.5 }
     /// Render into caller-owned memory without allocating a new output buffer.
     pub fn render_block(&mut self, output: &mut [[f32;2]]) {
+        // Preserve the exact transport-stop semantics of the frame renderer.
         for frame in output { *frame = self.next_frame(); }
     }
-    pub fn next_frame(&mut self) -> [f32; 2] {
-        if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return [0.0; 2]; }
+    fn generate_buses(&mut self) -> Option<[[f32;2];32]> {
+        if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 { self.stop(); return None; }
         let step = (self.beat * 4.0).floor() as usize % self.steps;
         if self.playing && !self.song && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
@@ -236,9 +237,9 @@ impl Engine {
         if self.playing && self.song {
             let end=self.arrangement.iter().flatten().map(|c|c.start+self.patterns[c.pattern].steps).max().unwrap_or(0);
             let mut absolute=(self.beat*4.0).floor() as usize;
-            if end==0 {self.stop();return [0.0;2];}
+            if end==0 {self.stop();return None;}
             if absolute>=end {
-                if !self.looping {self.stop();return [0.0;2];}
+                if !self.looping {self.stop();return None;}
                 self.beat-=end as f64/4.0;absolute=(self.beat*4.0).floor() as usize;self.last_song_step=None;
             }
             if self.last_song_step!=Some(absolute){
@@ -266,7 +267,7 @@ impl Engine {
             if !self.active[i] { continue; }
             let audible = !self.muted[i] && (!any_solo || self.solo[i]);
             let target=if audible {voice.gain} else {0.0};
-            let alpha=(1.0-(-1.0/(0.005*self.sample_rate)).exp()) as f32;
+            let alpha=self.smooth_coeff;
             voice.smooth_gain+=(target-voice.smooth_gain)*alpha;
             let frame = if self.synths[i].is_some(){[0.0;2]}else if let Some(sample) = &voice.sample {
                 if let Some(pos) = voice.position {
@@ -341,6 +342,13 @@ impl Engine {
             n.age+=dt;n.remaining-=dt;*slot=Some(n);
         }
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
+        Some(buses)
+    }
+    pub fn next_frame(&mut self) -> [f32;2] {
+        let Some(buses)=self.generate_buses() else {return [0.0;2];};
+        self.mix_frame(buses)
+    }
+    fn mix_frame(&mut self,mut buses:[[f32;2];32])->[f32;2] {
         let mut mix=[0.0;2];let solo=self.mixer[..32].iter().any(|s|s.solo);
         let mut audible=0u32;for i in 0..32{if !solo||self.mixer[i].solo||self.solo_safe[i]{audible|=1u32<<i;}else{buses[i]=[0.0;2];}}
         for i in self.send_order{if audible&(1u32<<i)!=0&&!self.mixer[i].mute{audible|=self.send_masks[i];}let (pre,post)=self.process_bus_pair(i,buses[i]);if audible&(1u32<<i)==0{continue;}if self.direct[i]{mix[0]+=post[0];mix[1]+=post[1];}let mut bits=self.send_masks[i];while bits!=0{let j=bits.trailing_zeros() as usize;bits&=bits-1;let mut gain=self.sends[i][j];if self.smoothing{self.smooth_sends[i][j]+=(gain-self.smooth_sends[i][j])*self.smooth_coeff;gain=self.smooth_sends[i][j];}let f=if self.pre_masks[i]&(1u32<<j)!=0{pre}else{post};buses[j][0]+=f[0]*gain;buses[j][1]+=f[1]*gain;}}
