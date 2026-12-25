@@ -1,6 +1,7 @@
 pub mod effects;
 pub mod synth;
 pub mod sampler;
+pub mod audio_clip;
 use sampler::Sample;
 #[derive(Clone,Copy,Debug,serde::Serialize,serde::Deserialize)]
 pub struct SamplerSettings {
@@ -44,6 +45,7 @@ pub struct Engine {
     eq_coeff:[f32;2],eq_gain:[[f32;3];33],
     routing:[usize;32], mixer:[MixerStrip;33], filters:[[[f32;2];2];33], peaks:[[f32;2];33],
     arrangement: [Option<Clip>;128],
+    audio_clips: Vec<audio_clip::LoadedClip>,
     patterns: Box<[Pattern]>,
     song:bool,
     last_song_step:Option<usize>,
@@ -81,7 +83,7 @@ impl Engine {
         let mut pattern = [[false; 64]; 32];
         for step in [0, 4, 8, 12] { pattern[0][step] = true; }
         Self {
-            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),dsp_levels:{let mut v=[0;32];v[0]=u32::MAX;v},dsp_level_count:1,smooth_eq:[[1.0;3];33],smooth_sends:[[0.0;32];32],smooth_gain:[1.0;33],smooth_pan:[0.0;33],smooth_coeff:1.0-(-1.0/(0.005*sample_rate.max(1) as f32)).exp(),smoothing:false,eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128], patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
+            synths:[None;32],last_pitch:[0.0;32],fx:[[effects::Fx::default();10];33],processors:(0..330).map(|_|effects::Processor::with_buffer(sample_rate,false)).collect(),pre_masks:[0;32],solo_safe:[false;32],direct:[true;32],sends:[[0.0;32];32],send_order:std::array::from_fn(|i|i),send_masks:[0;32],routing:std::array::from_fn(|i|i),dsp_levels:{let mut v=[0;32];v[0]=u32::MAX;v},dsp_level_count:1,smooth_eq:[[1.0;3];33],smooth_sends:[[0.0;32];32],smooth_gain:[1.0;33],smooth_pan:[0.0;33],smooth_coeff:1.0-(-1.0/(0.005*sample_rate.max(1) as f32)).exp(),smoothing:false,eq_coeff:[(1.0-(-std::f64::consts::TAU*250.0/sample_rate as f64).exp()) as f32,(1.0-(-std::f64::consts::TAU*4000.0/sample_rate as f64).exp()) as f32],eq_gain:[[1.0;3];33],mixer:[MixerStrip::default();33],filters:[[[0.0;2];2];33],peaks:[[0.0;2];33],arrangement:[None;128],audio_clips:Vec::new(), patterns:vec![Pattern::default();64].into_boxed_slice(), song:false,last_song_step:None,tempo_map:Vec::new(),base_bpm:bpm, notes:[[None;128];32], poly:[None;64], sample_rate: sample_rate as f64, beat: 0.0, bpm,
             playing: true, looping: true, last_step: None, pattern, active: std::array::from_fn(|i| i < 4), muted: [false;32], solo: [false;32], steps:16,
             voices: std::array::from_fn(|i| Voice {
                 phase: 0.0, envelope: 0.0,
@@ -188,6 +190,10 @@ impl Engine {
         if id>=self.patterns.len() || ![16,32,64].contains(&p.steps) || p.notes.iter().flatten().flatten().any(|n|n.key>127 || n.step>=64 || n.length==0 || n.length>64-n.step || !(0.0..=1.0).contains(&n.velocity)){return false;}
         self.patterns[id]=p;true
     }
+    pub fn swap_audio_clips(&mut self, clips:Vec<audio_clip::LoadedClip>)->Vec<audio_clip::LoadedClip>{
+        if clips.len()>128 || clips.iter().any(|c|!c.clip.valid() || c.sample.rate==0 || c.sample.frames.is_empty()){return clips;}
+        std::mem::replace(&mut self.audio_clips,clips)
+    }
     pub fn set_arrangement(&mut self,clips:[Option<Clip>;128])->bool{
         if clips.iter().flatten().any(|c|c.pattern>=self.patterns.len() || c.start>=4096 || c.track>=128){return false;}
         self.arrangement=clips;true
@@ -235,7 +241,7 @@ impl Engine {
             self.last_step = Some(step);
         }
         if self.playing && self.song {
-            let end=self.arrangement.iter().flatten().map(|c|c.start+self.patterns[c.pattern].steps).max().unwrap_or(0);
+            let end=self.arrangement.iter().flatten().map(|c|c.start+self.patterns[c.pattern].steps).chain(self.audio_clips.iter().map(|c|((c.clip.start+c.clip.length)*4.0).ceil() as usize)).max().unwrap_or(0);
             let mut absolute=(self.beat*4.0).floor() as usize;
             if end==0 {self.stop();return None;}
             if absolute>=end {
@@ -341,6 +347,7 @@ impl Engine {
             }
             n.age+=dt;n.remaining-=dt;*slot=Some(n);
         }
+        if self.playing && self.song {for c in &self.audio_clips {let f=c.frame(self.beat,self.bpm);buses[c.clip.bus][0]+=f[0];buses[c.clip.bus][1]+=f[1];}}
         if self.playing { self.beat += self.bpm / (60.0 * self.sample_rate); }
         Some(buses)
     }
