@@ -1,3 +1,11 @@
+mod mixer_widgets;
+use mixer_widgets::{mixer_fader,step_pad};
+mod piano_tools;
+use piano_tools::{in_scale,quantize_step};
+mod browser;
+use browser::{browser_tree};
+mod piano_editing;
+use piano_editing::{move_group};
 mod audio_runtime;
 mod sample_tools;
 use audio_runtime::audio;
@@ -846,26 +854,7 @@ fn knob(ui:&mut egui::Ui,value:&mut f32,min:f32,max:f32,label:&str)->bool {
 }
 
 type BrowserCache=std::collections::HashMap<std::path::PathBuf,std::sync::Arc<Vec<(std::path::PathBuf,String,String,bool)>>>;
-fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,load:&mut Option<std::path::PathBuf>,preview:&mut Option<std::path::PathBuf>,cache:&mut BrowserCache){
- if depth>16{return;}
- if !cache.contains_key(root){
- if cache.len()>=128{if let Some(key)=cache.keys().next().cloned(){cache.remove(&key);}}
- let Ok(entries)=std::fs::read_dir(root) else {ui.weak("Folder unavailable");return;};
- let mut rows:Vec<_>=entries.filter_map(Result::ok).filter_map(|e|{let kind=e.file_type().ok()?;let path=e.path();if !kind.is_dir()&&!(kind.is_file()&&path.extension().is_some_and(|x|["wav","mp3","flac","ogg","aac","m4a","mp4"].iter().any(|ext|x.eq_ignore_ascii_case(ext)))){return None;}let name=e.file_name().to_string_lossy().into_owned();let lower=name.to_lowercase();Some((path,name,lower,kind.is_dir()))}).take(2000).collect();
- rows.sort_by(|a,b|(!a.3,&a.2).cmp(&(!b.3,&b.2)));cache.insert(root.to_owned(),std::sync::Arc::new(rows));
- }
- let rows=cache[root].clone();
- for (path,name,lower,dir) in rows.iter().filter(|row|row.3||row.2.contains(search)){
- if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).default_open(!search.is_empty() && depth<2).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
- else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview audio").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
- }
-}
-
-
 fn recovery_path()->std::path::PathBuf{std::env::temp_dir().join("FLRust-untitled-recovery.flrust")}
-
-fn move_group(original:&[PianoNote],indices:&[usize],dx:i32,dy:i32,steps:usize)->Vec<PianoNote>{let mut out=original.to_vec();let mut x=dx;let mut y=dy;for &i in indices{if let Some(n)=original.get(i){x=x.clamp(-(n.step as i32),steps.saturating_sub(n.step+n.length) as i32);y=y.clamp(21-n.key as i32,108-n.key as i32);}}for &i in indices{if let Some(n)=out.get_mut(i){n.step=(n.step as i32+x) as usize;n.key=(n.key as i32+y) as u8;}}out}
-#[cfg(test)] mod editing_tests{use super::*;#[test]fn group_preserves_intervals(){let notes=[PianoNote{key:60,step:2,length:1,velocity:0.8},PianoNote{key:64,step:6,length:2,velocity:0.7}];let moved=move_group(&notes,&[0,1],99,99,16);assert_eq!(moved[1].step,14);assert_eq!(moved[1].step-moved[0].step,4);assert_eq!(moved[1].key,108);assert_eq!(moved[1].key-moved[0].key,4);}}
 
 fn callback_load(seconds:f64,frames:usize,rate:f64)->f32{if frames==0||rate<=0.0{return 0.0;} (seconds*rate/frames as f64*100.0) as f32}
 #[cfg(test)] mod resource_tests{use super::callback_load;#[test]fn callback_budget(){assert!((callback_load(0.005,480,48000.0)-50.0).abs()<0.001);assert_eq!(callback_load(0.0,0,48000.0),0.0);assert!(callback_load(0.02,480,48000.0)>100.0);}}
@@ -874,22 +863,6 @@ fn default_midi_route()->[usize;16]{std::array::from_fn(|i|i)}
 
 fn midi_record_grid(start:usize,duration_us:u64,bpm:f64,offset_ms:f32,steps:usize)->(usize,usize){let step_us=15_000_000.0/bpm.clamp(20.0,300.0);let shift=(offset_ms as f64*1000.0/step_us).round() as usize;let start=start.saturating_sub(shift).min(steps.saturating_sub(1));let length=((duration_us as f64/step_us).round() as usize).max(1).min(steps.saturating_sub(start));(start,length)}
 #[cfg(test)]mod midi_timing_tests{use super::midi_record_grid;#[test]fn duration_and_offset(){assert_eq!(midi_record_grid(4,250000,120.0,125.0,16),(3,2));assert_eq!(midi_record_grid(15,1000000,120.0,0.0,16),(15,1));}}
-
-fn in_scale(key:u8,root:usize,mode:usize)->bool{let pitch=(key as usize+12-root%12)%12;match mode{1=>[0,2,4,5,7,9,11].contains(&pitch),2=>[0,2,3,5,7,8,10].contains(&pitch),_=>true}}
-fn quantize_step(step:usize,length:usize,steps:usize,grid:usize)->usize{let grid=grid.max(1);((step+grid/2)/grid*grid).min(steps.saturating_sub(length))}
-#[cfg(test)]mod piano_tools_tests{use super::*;#[test]fn scales(){assert!(in_scale(60,0,1));assert!(!in_scale(61,0,1));assert!(in_scale(63,0,2));}#[test]fn quantize_bounds(){assert_eq!(quantize_step(7,2,16,4),8);assert_eq!(quantize_step(15,2,16,4),14);}}
-
-fn mixer_fader(ui:&mut egui::Ui,db:&mut f32,height:f32)->(bool,bool) {
- let (r,response)=ui.allocate_exact_size(egui::vec2(24.0,height),egui::Sense::click_and_drag());let old=*db;
- if response.double_clicked(){*db=0.0;}else if (response.clicked()||response.dragged())&&let Some(pos)=response.interact_pointer_pos(){*db=(-60.0+66.0*((r.bottom()-pos.y)/r.height()).clamp(0.0,1.0)).clamp(-60.0,6.0);}
- let p=ui.painter();p.rect_filled(r,3.0,egui::Color32::from_gray(25));p.line_segment([r.center_top(),r.center_bottom()],egui::Stroke::new(3.0,egui::Color32::from_gray(12)));let y=r.bottom()-((*db+60.0)/66.0).clamp(0.0,1.0)*r.height();let cap=egui::Rect::from_center_size(egui::pos2(r.center().x,y),egui::vec2(22.0,12.0));p.rect_filled(cap,2.0,egui::Color32::from_gray(145));p.line_segment([cap.left_center(),cap.right_center()],egui::Stroke::new(1.0,egui::Color32::WHITE));let merge=response.dragged()&&!response.drag_started();response.on_hover_text(format!("{:.1} dB · double click to reset",*db));(old!=*db,merge)
-}
-
-fn step_pad(ui:&mut egui::Ui,active:bool,playing:bool,color:egui::Color32,compact:bool)->egui::Response{
- let (r,response)=ui.allocate_exact_size(egui::vec2(if compact{13.0}else{20.0},if compact{18.0}else{23.0}),egui::Sense::click());
- if ui.is_rect_visible(r){let p=ui.painter();p.rect_filled(r,3.0,color);p.rect_filled(egui::Rect::from_min_size(r.min+egui::vec2(2.0,2.0),egui::vec2(r.width()-4.0,3.0)),1.0,if active||playing{egui::Color32::GOLD}else{egui::Color32::from_gray(100)});if response.hovered(){p.rect_stroke(r,3.0,egui::Stroke::new(1.0,egui::Color32::LIGHT_GRAY),egui::StrokeKind::Inside);}}
- response
-}
 
 fn apply_workspace_theme(ctx:&egui::Context,theme:usize){
  ui::apply_theme(ctx);if theme==0{return;}let mut style=(*ctx.style()).clone();let (panel,window,accent)=if theme==1{([20,24,34],[29,35,49],[89,125,190])}else{([39,43,48],[51,57,63],[100,150,130])};let color=|c:[u8;3]|egui::Color32::from_rgb(c[0],c[1],c[2]);style.visuals.panel_fill=color(panel);style.visuals.window_fill=color(window);style.visuals.selection.bg_fill=color(accent);style.visuals.widgets.active.bg_fill=color(accent);ctx.set_style(style);
