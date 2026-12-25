@@ -7,3 +7,5 @@ license.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 hound = "3.5.1"
+
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "aac", "isomp4"] }

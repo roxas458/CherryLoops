@@ -6,6 +6,10 @@ pub struct Sample {
 }
 impl Sample {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = path.as_ref();
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+            return Self::load_compressed(path);
+        }
         let mut reader = hound::WavReader::open(path)?;
         let spec = reader.spec();
         if !(1..=2).contains(&spec.channels) || spec.sample_rate == 0 {
@@ -24,6 +28,44 @@ impl Sample {
         }).collect::<Vec<_>>();
         if frames.is_empty() { return Err("Empty WAV".into()); }
         Ok(Self { frames, rate: spec.sample_rate })
+    }
+    fn load_compressed(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+        let source = MediaSourceStream::new(Box::new(std::fs::File::open(path)?), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) { hint.with_extension(ext); }
+        let mut format = symphonia::default::get_probe().format(&hint, source, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default())?.format;
+        let track = format.default_track().ok_or("No audio track")?;
+        let id = track.id;
+        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
+        let mut frames = Vec::new();
+        let mut rate = 0;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e.into()),
+            };
+            if packet.track_id() != id { continue; }
+            let decoded = decoder.decode(&packet)?;
+            let spec = *decoded.spec();
+            let channels = spec.channels.count();
+            if !(1..=2).contains(&channels) || spec.rate == 0 { return Err("Expected mono or stereo audio".into()); }
+            if rate != 0 && rate != spec.rate { return Err("Changing sample rate is unsupported".into()); }
+            rate = spec.rate;
+            let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+            buffer.copy_interleaved_ref(decoded);
+            let clean = |x: f32| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 };
+            // Bound decoded memory until the streaming engine is available.
+            let count = buffer.samples().len() / channels;
+            if frames.len() + count > 32_000_000 { return Err("Audio exceeds decoded sample memory limit".into()); }
+            frames.try_reserve(count)?;
+            for c in buffer.samples().chunks_exact(channels) {
+                frames.push([clean(c[0]), clean(*c.get(1).unwrap_or(&c[0]))]);
+            }
+        }
+        if frames.is_empty() { return Err("Empty audio".into()); }
+        Ok(Self { frames, rate })
     }
     pub fn frame(&self, position: f64) -> Option<[f32; 2]> {
         if !position.is_finite() || position < 0.0 { return None; }

@@ -105,7 +105,7 @@ impl Studio {
         if let Some(path)=rfd::FileDialog::new().pick_folder() {
             match std::fs::read_dir(&path) {
                 Ok(entries) => {
-                    self.files=entries.filter_map(Result::ok).map(|e|e.path()).filter(|p|p.is_file() && p.extension().is_some_and(|e|e.eq_ignore_ascii_case("wav"))).collect();
+                    self.files=entries.filter_map(Result::ok).map(|e|e.path()).filter(|p|p.is_file() && p.extension().is_some_and(|e|["wav","mp3","flac","ogg","aac","m4a","mp4"].iter().any(|ext|e.eq_ignore_ascii_case(ext)))).collect();
                     self.files.sort(); self.folder=Some(path);
                 }
                 Err(e)=>self.status=e.to_string(),
@@ -501,7 +501,7 @@ impl Studio {
                     if target.clicked(){self.selected=ch;}target.context_menu(|ui|{if ui.button("Open Piano Roll").clicked(){self.selected=ch;self.piano_open=true;ui.close_menu();}if ui.button("Open Mixer").clicked(){self.selected=ch;self.mixer_open=true;ui.close_menu();}if ui.button("Preview channel").clicked(){self.send(Command::Preview(ch));ui.close_menu();}});
                     if let Some(path)=target.dnd_release_payload::<std::path::PathBuf>(){self.load_sample(ch,(*path).clone());}
                     if ui.add_sized([if self.rack_compact{84.0}else{120.0},22.0],egui::Button::new(&self.names[ch])).clicked() { self.selected=ch;
-                        if let Some(path) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).pick_file() {
+                        if let Some(path) = rfd::FileDialog::new().add_filter("Audio", &["wav","mp3","flac","ogg","aac","m4a","mp4"]).pick_file() {
                             self.load_sample(ch,path);
                         }
                     }
@@ -522,7 +522,7 @@ impl Studio {
             });
             if self.rack_compact{return;}
             ui.separator();
-            ui.label(egui::RichText::new("CHANNEL SETTINGS").strong());ui.small("Click a channel name to load WAV; drag samples from Browser.");
+            ui.label(egui::RichText::new("CHANNEL SETTINGS").strong());ui.small("Click a channel name to load audio; drag samples from Browser.");
             ui.horizontal(|ui|{
                 let ch=self.selected;let mut bus=self.routing[ch];
                 egui::ComboBox::from_id_salt("mixer_route").selected_text(format!("Mixer {}",bus+1)).show_ui(ui,|ui|{for i in 0..32{ui.selectable_value(&mut bus,i,format!("Insert {}",i+1));}});
@@ -633,7 +633,7 @@ impl eframe::App for Studio {
                 });
                 ui.menu_button(tr(self.russian,"View","Вид"), |ui| { ui.checkbox(&mut self.browser,tr(self.russian,"Sample browser","Браузер сэмплов"));ui.checkbox(&mut self.rack_open,tr(self.russian,"Channel Rack","Стойка каналов"));ui.checkbox(&mut self.piano_open,tr(self.russian,"Piano Roll","Редактор нот"));ui.checkbox(&mut self.mixer_open,tr(self.russian,"Mixer","Микшер"));if ui.button(tr(self.russian,"Dock all","Закрепить все")).clicked(){self.rack_docked=true;self.piano_docked=true;self.mixer_docked=true;self.rack_open=true;self.piano_open=true;self.mixer_open=true;}if ui.button(tr(self.russian,"Float all","Открепить все")).clicked(){self.rack_docked=false;self.piano_docked=false;self.mixer_docked=false;} });
                 ui.menu_button(tr(self.russian,"Options","Настройки"),|ui|{if ui.button(tr(self.russian,"Settings","Параметры")).clicked(){self.settings_open=true;ui.close_menu();}});
-                ui.menu_button(tr(self.russian,"Help","Справка"), |ui| { ui.label("FL Rust Studio 0.5.0 development preview"); ui.label("Click a channel to load WAV; toggle steps and press Play."); });
+                ui.menu_button(tr(self.russian,"Help","Справка"), |ui| { ui.label("FL Rust Studio 0.5.0 development preview"); ui.label("Click a channel to load audio; toggle steps and press Play."); });
             });
         });
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
@@ -678,7 +678,7 @@ impl eframe::App for Studio {
                 ui.horizontal(|ui|{if ui.button(tr(self.russian,"Open folder","Открыть папку")).clicked(){self.pick_folder();self.browser_cache.clear();}if ui.button(tr(self.russian,"Refresh","Обновить")).clicked(){self.browser_cache.clear();}if ui.button(tr(self.russian,"Clear search","Очистить поиск")).clicked(){self.search.clear();}});
                 if let Some(folder)=&self.folder { ui.label(folder.display().to_string()); }
                 ui.label(format!("Load into channel {}",self.selected+1));
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search WAV files"));
+                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Search audio files"));
                 let mut load = None;
                 let mut preview = None;
                 if ui.button(tr(self.russian,"Stop preview","Остановить предпрослушивание")).clicked(){self.send(Command::StopBrowserPreview);}
@@ -942,13 +942,13 @@ fn browser_tree(ui:&mut egui::Ui,root:&std::path::Path,search:&str,depth:usize,l
  if !cache.contains_key(root){
  if cache.len()>=128{if let Some(key)=cache.keys().next().cloned(){cache.remove(&key);}}
  let Ok(entries)=std::fs::read_dir(root) else {ui.weak("Folder unavailable");return;};
- let mut rows:Vec<_>=entries.filter_map(Result::ok).filter_map(|e|{let kind=e.file_type().ok()?;let path=e.path();if !kind.is_dir()&&!(kind.is_file()&&path.extension().is_some_and(|x|x.eq_ignore_ascii_case("wav"))){return None;}let name=e.file_name().to_string_lossy().into_owned();let lower=name.to_lowercase();Some((path,name,lower,kind.is_dir()))}).take(2000).collect();
+ let mut rows:Vec<_>=entries.filter_map(Result::ok).filter_map(|e|{let kind=e.file_type().ok()?;let path=e.path();if !kind.is_dir()&&!(kind.is_file()&&path.extension().is_some_and(|x|["wav","mp3","flac","ogg","aac","m4a","mp4"].iter().any(|ext|x.eq_ignore_ascii_case(ext)))){return None;}let name=e.file_name().to_string_lossy().into_owned();let lower=name.to_lowercase();Some((path,name,lower,kind.is_dir()))}).take(2000).collect();
  rows.sort_by(|a,b|(!a.3,&a.2).cmp(&(!b.3,&b.2)));cache.insert(root.to_owned(),std::sync::Arc::new(rows));
  }
  let rows=cache[root].clone();
  for (path,name,lower,dir) in rows.iter().filter(|row|row.3||row.2.contains(search)){
  if *dir{egui::CollapsingHeader::new(format!("▸ {name}")).default_open(!search.is_empty() && depth<2).id_salt(path).show(ui,|ui|browser_tree(ui,path,search,depth+1,load,preview,cache));}
- else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview WAV").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
+ else if lower.contains(search){let response=ui.add(egui::Label::new(format!("♪ {name}")).sense(egui::Sense::click_and_drag()));if response.clicked(){*preview=Some(path.clone());}if response.double_clicked(){*preview=None;*load=Some(path.clone());}if response.drag_started(){response.dnd_set_drag_payload(path.clone());}response.context_menu(|ui|{if ui.button("Preview audio").clicked(){*preview=Some(path.clone());ui.close_menu();}if ui.button("Load into selected channel").clicked(){*load=Some(path.clone());ui.close_menu();}});}
  }
 }
 
