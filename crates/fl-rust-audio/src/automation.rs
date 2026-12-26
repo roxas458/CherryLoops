@@ -11,6 +11,17 @@ impl Lane {
   self.points.iter().all(|p|p.beat.is_finite()&&p.beat>=0.&&match self.target{Target::Gain=>(0.0..=2.0).contains(&p.value),Target::Pan=>(-1.0..=1.0).contains(&p.value),Target::SynthCutoff=>(20.0..=20000.0).contains(&p.value),Target::SynthResonance=>(0.5..=10.0).contains(&p.value),_ => (0.0..=1.0).contains(&p.value)}) &&
   self.points.windows(2).all(|p|p[0].beat<p[1].beat)
  }
+ /// Move without crossing adjacent points; reject invalid edits atomically.
+ pub fn move_point(&mut self,index:usize,beat:f64,value:f32)->bool{
+  if index>=self.points.len()||!beat.is_finite()||!value.is_finite(){return false;}
+  let lo=if index==0{0.}else{self.points[index-1].beat+0.000001};
+  let hi=self.points.get(index+1).map_or(f64::MAX,|p|p.beat-0.000001);
+  if lo>hi{return false;}
+  let old=self.points[index];let next=Point{beat:beat.clamp(lo,hi),value};
+  if old==next{return false;}
+  self.points[index]=next;
+  if !self.valid(){self.points[index]=old;return false;}true
+ }
  pub fn value(&self,beat:f64)->Option<f32>{
   let i=self.points.partition_point(|p|p.beat<=beat);
   if i==0{return None;}
@@ -60,3 +71,6 @@ pub(super) fn synth_at(mut s:crate::synth::Synth,ch:usize,lanes:&[Lane],beat:Opt
  let l=Lane{bus:0,target:Target::SynthCutoff,points:vec![Point{beat:0.,value:100.},Point{beat:2.,value:900.}]};
  assert!(l.valid());assert_eq!(synth_at(crate::synth::Synth::default(),0,&[l],Some(1.)).cutoff,500.);
 }
+
+#[cfg(test)]
+#[test] fn point_move_preserves_order(){let mut l=Lane{bus:0,target:Target::Gain,points:vec![Point{beat:0.,value:1.},Point{beat:2.,value:1.},Point{beat:4.,value:1.}]};assert!(l.move_point(1,8.,0.5));assert!(l.valid());assert!(l.points[1].beat<4.);assert!(!l.move_point(1,1.,99.));assert!(l.valid());}

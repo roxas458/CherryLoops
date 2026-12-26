@@ -44,6 +44,24 @@ impl Studio {
                         painter.rect_filled(r,2.,egui::Color32::from_gray(35));
                         for pair in lane.points.windows(2){painter.line_segment([pos(&pair[0]),pos(&pair[1])],egui::Stroke::new(2.,egui::Color32::LIGHT_BLUE));}
                         for p in &lane.points{painter.circle_filled(pos(p),4.,egui::Color32::LIGHT_BLUE);}
+                        let drag_id=response.id.with("point_drag");
+                        let nearest=|pointer:egui::Pos2|lane.points.iter().enumerate()
+                            .filter_map(|(j,p)|{let d=pos(p).distance(pointer);(d<=9.).then_some((j,d))})
+                            .min_by(|a,b|a.1.total_cmp(&b.1)).map(|(j,_)|j);
+                        if response.drag_started(){
+                            let hit=ui.input(|i|i.pointer.press_origin()).and_then(nearest);
+                            ui.data_mut(|d|{d.remove::<usize>(drag_id);if let Some(j)=hit{d.insert_temp(drag_id,j);}});
+                        }
+                        let remove=if response.secondary_clicked(){response.interact_pointer_pos().and_then(nearest)}else{None};
+                        if let Some(j)=remove{if lane.points.len()>1{lane.points.remove(j);changed=true;}}
+                        if response.dragged()||response.drag_stopped(){
+                            if let (Some(j),Some(pointer))=(ui.data(|d|d.get_temp::<usize>(drag_id)),response.interact_pointer_pos()){
+                                let beat=((pointer.x-r.left())/scale).clamp(0.,1024.) as f64;
+                                let value=(lo+(hi-lo)*(r.bottom()-pointer.y)/r.height()).clamp(lo,hi);
+                                if lane.move_point(j,beat,value){changed=true;}
+                            }
+                        }
+                        if response.drag_stopped(){ui.data_mut(|d|d.remove::<usize>(drag_id));}
                         if response.double_clicked(){if let Some(p)=response.interact_pointer_pos(){
                             let beat=((p.x-r.left())/scale).clamp(0.,1024.) as f64;
                             let value=(lo+(hi-lo)*(r.bottom()-p.y)/r.height()).clamp(lo,hi);

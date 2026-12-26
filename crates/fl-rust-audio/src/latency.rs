@@ -64,3 +64,6 @@ impl crate::Engine {
  pub fn native_latency_samples(&self)->[u32;32]{std::array::from_fn(|i|self.buses[i].fx.iter().filter(|f|f.enabled).map(|f|f.latency_samples()).sum())}
  pub fn prepare_native_pdc(&self)->Option<Runtime>{let latency=self.native_latency_samples();if latency.iter().all(|&n|n==0){None}else{self.prepare_pdc(latency)}}
 }
+
+#[cfg(test)]
+#[test] fn rejects_feedback_and_excess_latency(){let order=std::array::from_fn(|i|i);let mut edges=[0;32];edges[1]=1;assert!(Plan::build(order,edges,[true;32],[0;32]).is_none());assert!(Plan::build(order,[0;32],[true;32],[MAX_LATENCY+1;32]).is_none());}
