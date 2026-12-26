@@ -42,8 +42,9 @@ impl Studio {
                         let pos=|p:&fl_rust_audio::automation::Point|egui::pos2(r.left()+p.beat as f32*scale,r.bottom()-r.height()*(p.value-lo)/(hi-lo));
                         let painter=ui.painter();
                         painter.rect_filled(r,2.,egui::Color32::from_gray(35));
-                        for pair in lane.points.windows(2){painter.line_segment([pos(&pair[0]),pos(&pair[1])],egui::Stroke::new(2.,egui::Color32::LIGHT_BLUE));}
-                        for p in &lane.points{painter.circle_filled(pos(p),4.,egui::Color32::LIGHT_BLUE);}
+                        let view=ui.clip_rect();
+                        for pair in lane.points.windows(2){let a=pos(&pair[0]);let b=pos(&pair[1]);if a.x<=view.right()&&b.x>=view.left(){painter.line_segment([a,b],egui::Stroke::new(2.,egui::Color32::LIGHT_BLUE));}}
+                        for p in &lane.points{let at=pos(p);if view.expand(4.).contains(at){painter.circle_filled(at,4.,egui::Color32::LIGHT_BLUE);}}
                         let drag_id=response.id.with("point_drag");
                         let nearest=|pointer:egui::Pos2|lane.points.iter().enumerate()
                             .filter_map(|(j,p)|{let d=pos(p).distance(pointer);(d<=9.).then_some((j,d))})

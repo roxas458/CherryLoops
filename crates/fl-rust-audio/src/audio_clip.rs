@@ -31,6 +31,20 @@ impl AudioClip {
             && (-1.0..=1.0).contains(&self.pan)
             && self.fade_in + self.fade_out <= self.length
     }
+    /// Linear complementary fades for two partially overlapping clips.
+    pub fn crossfade(self, other: Self) -> Option<(Self, Self)> {
+        if !self.valid() || !other.valid() || self.track != other.track {return None;}
+        let (mut a,mut b,reverse)=if self.start<=other.start{(self,other,false)}else{(other,self,true)};
+        let end=a.start+a.length;
+        let overlap=end-b.start;
+        if overlap<=0. || a.start==b.start || end>=b.start+b.length {return None;}
+        a.fade_out=overlap;
+        a.fade_in=a.fade_in.min(a.length-overlap);
+        b.fade_in=overlap;
+        b.fade_out=b.fade_out.min(b.length-overlap);
+        if !a.valid()||!b.valid(){return None;}
+        Some(if reverse{(b,a)}else{(a,b)})
+    }
     pub fn split(self, beat: f64, bpm: f64) -> Option<(Self, Self)> {
         if !self.valid()
             || !(20.0..=300.0).contains(&bpm)
@@ -122,3 +136,6 @@ mod tests {
         assert_eq!(l.frame(6.0, 120.0), [0.0; 2]);
     }
 }
+
+#[test]
+fn complementary_crossfade(){let a=AudioClip{start:0.,length:4.,offset:0.,track:0,bus:0,gain:1.,pan:0.,fade_in:0.,fade_out:0.};let b=AudioClip{start:2.,..a};let (a,b)=a.crossfade(b).unwrap();assert_eq!(a.fade_out,2.);assert_eq!(b.fade_in,2.);assert_eq!(a.mix(3.,[1.;2])[0]+b.mix(1.,[1.;2])[0],1.);assert!(a.crossfade(a).is_none());}

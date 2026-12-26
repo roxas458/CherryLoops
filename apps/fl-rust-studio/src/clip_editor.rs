@@ -92,6 +92,12 @@ impl Studio {
                     .range(0.0..=(c.length - c.fade_in).max(0.))
                     .prefix("Out "),
             );
+            let partner=self.media.items.iter().enumerate().filter(|(j,_)|*j!=i)
+                .filter_map(|(j,r)|c.crossfade(r.clip).map(|pair|(j,pair)))
+                .min_by(|a,b|self.media.items[a.0].clip.start.total_cmp(&self.media.items[b.0].clip.start));
+            if ui.add_enabled(partner.is_some(),egui::Button::new("Crossfade")).on_hover_text("Apply complementary fades to overlapping clips on this track").clicked(){
+                if let Some((j,(a,b)))=partner{let mut v=self.media.items.clone();v[i].clip=a;v[j].clip=b;self.edit_regions(v);return;}
+            }
             let room = self.media.items.len() < 128;
             if ui
                 .add_enabled(
