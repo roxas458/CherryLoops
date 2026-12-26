@@ -70,6 +70,7 @@ impl Studio {
                             ))
                             .clicked()
                         {
+                            self.preview_report = None;
                             self.send(Command::StopBrowserPreview);
                         }
                         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -86,12 +87,7 @@ impl Studio {
                             }
                         });
                         if let Some(path) = preview {
-                            match Sample::load(&path) {
-                                Ok(sample) => {
-                                    self.send(Command::BrowserPreview(sample));
-                                }
-                                Err(e) => self.status = e.to_string(),
-                            }
+                            self.start_preview(path);
                         }
                         if let Some(path) = load {
                             self.load_sample(self.selected, path);

@@ -15,6 +15,9 @@ impl Sample {
         }
         let mut reader = hound::WavReader::open(path)?;
         let spec = reader.spec();
+        if reader.duration() > 32_000_000 {
+            return Err("Audio exceeds sampler limit; use Playlist".into());
+        }
         if !(1..=2).contains(&spec.channels) || spec.sample_rate == 0 {
             return Err("Expected mono or stereo WAV".into());
         }
@@ -89,7 +92,8 @@ mod tests {
     }
 }
 
-pub(crate) fn decode(
+/// Stream decoded interleaved stereo frames one bounded packet at a time.
+pub fn decode(
     path: &Path,
     mut emit: impl FnMut(&[[f32; 2]], u32) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<u32, Box<dyn std::error::Error>> {

@@ -27,6 +27,12 @@ impl Studio {
                     }
                 }
             }
+            if self.media.sources.values().any(|s| s.failed()) {
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    "Audio cache read failed — reopen project",
+                );
+            }
             if self.media.busy() {
                 ui.spinner();
             }

@@ -17,6 +17,7 @@ pub(super) struct Region {
 }
 type Reply = (PathBuf, Result<Arc<Source>, String>);
 pub(super) struct Media {
+    _lifetime: Arc<()>,
     timeline: Timeline,
     pub items: Vec<Region>,
     pub sources: HashMap<PathBuf, Arc<Source>>,
@@ -34,15 +35,23 @@ impl Default for Media {
     fn default() -> Self {
         let (jobs, rx) = mpsc::channel::<PathBuf>();
         let (tx, replies) = mpsc::channel();
+        let lifetime = Arc::new(());
+        let weak = Arc::downgrade(&lifetime);
         std::thread::spawn(move || {
             for path in rx {
-                let result = Source::open(&path).map(Arc::new).map_err(|e| e.to_string());
+                if weak.strong_count() == 0 {
+                    break;
+                }
+                let result = Source::open_while(&path, || weak.strong_count() > 0)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string());
                 if tx.send((path, result)).is_err() {
                     break;
                 }
             }
         });
         Self {
+            _lifetime: lifetime,
             timeline: Timeline::new(120., []),
             items: vec![],
             sources: HashMap::new(),
@@ -87,6 +96,9 @@ impl Media {
                 })
             })
             .collect()
+    }
+    pub fn importing(&self) -> bool {
+        !self.pending.is_empty()
     }
     pub fn busy(&self) -> bool {
         !self.loading.is_empty() || !self.pending.is_empty()
@@ -157,6 +169,10 @@ impl Studio {
                 .position(|r| self.media.sources.contains_key(&r.0))
             {
                 let (path, start, track) = self.media.pending.remove(i);
+                if self.media.items.len() >= 128 {
+                    self.status = "Playlist audio limit: 128".into();
+                    continue;
+                }
                 let t = self.timeline();
                 let length = t.beat(t.time(start) + self.media.sources[&path].seconds()) - start;
                 let clip = AudioClip {
@@ -174,7 +190,7 @@ impl Studio {
                 items.push(Region { path, clip });
                 self.edit_regions(items);
                 self.media.selected = self.media.items.len().checked_sub(1);
-                self.status = "Audio imported • Song mode".into();
+                self.status = "Audio imported".into();
                 if !self.song && self.save_pattern() && self.send(Command::Song(true)) {
                     self.song = true;
                 }
@@ -190,4 +206,60 @@ impl Studio {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
         }
     }
+}
+
+#[test]
+#[ignore = "Requires FL_AUDIO_FIXTURES"]
+fn playlist_mp3_round_trip() {
+    let (tx, _) = RingBuffer::new(1);
+    let (_, retired) = RingBuffer::new(1);
+    let mut app = Studio::from_device(
+        Default::default(),
+        Arc::new(Meter::default()),
+        tx,
+        retired,
+        None,
+        String::new(),
+    );
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.flrust");
+    let mp3 = dir.path().join("sample.mp3");
+    std::fs::copy(
+        PathBuf::from(std::env::var_os("FL_AUDIO_FIXTURES").unwrap()).join("tone.mp3"),
+        &mp3,
+    )
+    .unwrap();
+    let loaded = |app: &mut Studio| {
+        for _ in 0..500 {
+            app.poll_audio(&ctx);
+            if !app.media.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert_eq!(app.media.sources.len(), 1, "{}", app.status);
+        let clips = app.media.streams();
+        assert_eq!(clips.len(), 2);
+        assert!(Arc::ptr_eq(&clips[0].source, &clips[1].source));
+        let mut e = Engine::new(48000, app.bpm);
+        e.swap_streams(clips);
+        e.set_song(true);
+        e.play();
+        let mut out = [[0.; 2]; 512];
+        e.render_block(&mut out);
+        assert!(out.iter().any(|f| f[0].abs() > 0.01));
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.playlist_ui(ui));
+        });
+        assert!(!output.shapes.is_empty());
+    };
+    app.import_audio(mp3.clone(), 0., 0);
+    app.import_audio(mp3, 4., 1);
+    loaded(&mut app);
+    storage::write(&path, app.project_data(), true).unwrap();
+    app.restore_project(storage::read(&path).unwrap(), &path)
+        .unwrap();
+    loaded(&mut app);
+    assert_eq!(app.media.items[1].clip.start, 4.);
 }

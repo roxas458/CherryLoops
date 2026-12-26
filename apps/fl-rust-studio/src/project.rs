@@ -54,6 +54,10 @@ impl Studio {
         }
     }
     pub(super) fn save_project(&mut self, as_new: bool) {
+        if self.media.importing() {
+            self.status = "Import in progress. Save when all clips are visible.".into();
+            return;
+        }
         let path = if as_new || self.project_path.is_none() {
             rfd::FileDialog::new()
                 .add_filter("FL Rust project", &["flrust"])

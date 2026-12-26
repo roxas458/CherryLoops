@@ -24,6 +24,7 @@ struct Cache {
     slots: Vec<Slot>,
     index: Vec<AtomicUsize>,
     queued: AtomicUsize,
+    failed: std::sync::atomic::AtomicBool,
     misses: AtomicUsize,
 }
 impl Cache {
@@ -74,6 +75,65 @@ impl Cache {
         Ok(())
     }
 }
+// A single background pager services all long sources. The registry lock is only
+// taken on the decoding thread. Sleep indefinitely once the last cache expires.
+struct Reader {
+    cache: std::sync::Weak<Cache>,
+    file: File,
+    next: usize,
+    len: usize,
+}
+impl Reader {
+    fn poll(&mut self) -> bool {
+        let Some(c) = self.cache.upgrade() else {
+            return false;
+        };
+        if c.queued.load(SeqCst) == 0 {
+            return true;
+        }
+        for (page, entry) in c.index.iter().enumerate() {
+            if entry.load(SeqCst) == WANTED {
+                if c.load(&mut self.file, page, self.next, self.len).is_err() {
+                    c.failed.store(true, SeqCst);
+                    return false;
+                }
+                c.queued.fetch_sub(1, SeqCst);
+                self.next = if self.next + 1 == SLOTS {
+                    2
+                } else {
+                    self.next + 1
+                };
+            }
+        }
+        true
+    }
+}
+fn register(reader: Reader) -> std::io::Result<()> {
+    use std::sync::{Mutex, mpsc};
+    static SERVICE: Mutex<Option<mpsc::Sender<Reader>>> = Mutex::new(None);
+    let mut service = SERVICE.lock().unwrap_or_else(|e| e.into_inner());
+    if service.is_none() {
+        let (tx, rx) = mpsc::channel::<Reader>();
+        thread::Builder::new()
+            .name("playlist-read".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut readers = vec![first];
+                    while !readers.is_empty() {
+                        readers.extend(rx.try_iter());
+                        readers.retain_mut(Reader::poll);
+                        thread::sleep(Duration::from_millis(4));
+                    }
+                }
+            })?;
+        *service = Some(tx);
+    }
+    service
+        .as_ref()
+        .unwrap()
+        .send(reader)
+        .map_err(|_| std::io::Error::other("Audio pager unavailable"))
+}
 pub struct Source {
     cache: Arc<Cache>,
     rate: u32,
@@ -83,12 +143,21 @@ pub struct Source {
 }
 impl Source {
     pub fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::open_while(path, || true)
+    }
+    pub fn open_while(
+        path: &Path,
+        keep: impl Fn() -> bool,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut writer = BufWriter::with_capacity(65536, tempfile::tempfile()?);
         let mut len = 0usize;
         let mut peaks = Vec::<f32>::new();
         let mut stride = 128;
         let rate = crate::sampler::decode(path, |packet, rate| {
-            if len + packet.len() > rate as usize * 3600 * 6 {
+            if !keep() {
+                return Err("Import cancelled".into());
+            }
+            if (len + packet.len()) as u64 > rate as u64 * 3600 * 6 {
                 return Err("Audio exceeds six hours".into());
             }
             for &[l, r] in packet {
@@ -124,33 +193,19 @@ impl Source {
                 .collect(),
             index: (0..pages).map(|_| AtomicUsize::new(EMPTY)).collect(),
             queued: AtomicUsize::new(0),
+            failed: std::sync::atomic::AtomicBool::new(false),
             misses: AtomicUsize::new(0),
         });
         for i in 0..pages.min(SLOTS) {
             cache.load(&mut file, i, i, len)?;
         }
         if pages > SLOTS {
-            let weak = Arc::downgrade(&cache);
-            thread::Builder::new()
-                .name("playlist-read".into())
-                .spawn(move || {
-                    let mut next = 2; // Keep the first two pages resident for transport restart.
-                    while let Some(c) = weak.upgrade() {
-                        if c.queued.load(SeqCst) > 0 {
-                            for (page, entry) in c.index.iter().enumerate() {
-                                if entry.load(SeqCst) == WANTED {
-                                    if c.load(&mut file, page, next, len).is_err() {
-                                        return;
-                                    }
-                                    c.queued.fetch_sub(1, SeqCst);
-                                    next = if next + 1 == SLOTS { 2 } else { next + 1 };
-                                }
-                            }
-                        }
-                        drop(c);
-                        thread::sleep(Duration::from_millis(4));
-                    }
-                })?;
+            register(Reader {
+                cache: Arc::downgrade(&cache),
+                file,
+                next: 2,
+                len,
+            })?;
         }
         Ok(Self {
             cache,
@@ -162,6 +217,9 @@ impl Source {
     }
     pub fn seconds(&self) -> f64 {
         self.len as f64 / self.rate as f64
+    }
+    pub fn failed(&self) -> bool {
+        self.cache.failed.load(SeqCst)
     }
     pub fn misses(&self) -> usize {
         self.cache.misses.load(SeqCst)
@@ -183,7 +241,7 @@ impl Source {
     pub fn frame(&self, seconds: f64) -> Option<[f32; 2]> {
         let pos = seconds * self.rate as f64;
         let i = pos as usize;
-        if seconds < 0. || i >= self.len {
+        if !seconds.is_finite() || seconds < 0. || i >= self.len {
             return None;
         }
         self.cache.request(i / PAGE + 1);

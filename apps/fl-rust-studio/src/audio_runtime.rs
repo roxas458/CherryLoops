@@ -66,8 +66,8 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let channels = config.channels as usize;
     let rate = config.sample_rate.0 as f64;
     let mut smoothed = 0.0_f32;
-    let mut preview: Option<Sample> = None;
-    let mut preview_pos = 0.0_f64;
+    let mut preview: Option<preview::Frames> = None;
+
     let error_meter = meter.clone();
     device.build_output_stream(
         config,
@@ -89,13 +89,12 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     }
                     Command::BrowserPreview(sample) => {
                         if let Some(old) = preview.replace(sample) {
-                            let _ = retired.push(Retired::Sample(old));
+                            let _ = retired.push(Retired::Preview(old));
                         }
-                        preview_pos = 0.0;
                     }
                     Command::StopBrowserPreview => {
                         if let Some(old) = preview.take() {
-                            let _ = retired.push(Retired::Sample(old));
+                            let _ = retired.push(Retired::Preview(old));
                         }
                     }
                     Command::Restore(mut next) => {
@@ -202,20 +201,14 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     .chunks_mut(channels)
                     .zip(scratch[..count].iter().copied())
                 {
-                    if let Some(sample) = preview.as_ref() {
-                        if let Some([a, b]) = sample.frame(preview_pos) {
-                            l = (l + a * 0.35).clamp(-1.0, 1.0);
-                            r = (r + b * 0.35).clamp(-1.0, 1.0);
-                            preview_pos += sample.rate as f64 / rate;
-                        }
-                    }
-                    if preview
-                        .as_ref()
-                        .is_some_and(|sample| preview_pos >= sample.frames.len() as f64)
-                        && !retired.is_full()
-                    {
-                        if let Some(old) = preview.take() {
-                            let _ = retired.push(Retired::Sample(old));
+                    if let Some(rx) = preview.as_mut() {
+                        if let Ok([a, b]) = rx.pop() {
+                            l = (l + a * 0.35).clamp(-1., 1.);
+                            r = (r + b * 0.35).clamp(-1., 1.);
+                        } else if rx.is_abandoned() && rx.is_empty() && !retired.is_full() {
+                            if let Some(old) = preview.take() {
+                                let _ = retired.push(Retired::Preview(old));
+                            }
                         }
                     }
                     peak[0] = peak[0].max(l.abs());

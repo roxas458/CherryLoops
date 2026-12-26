@@ -1,6 +1,7 @@
 mod browser_panel;
 mod effect_editor;
 mod menu_bar;
+mod preview;
 mod shortcuts;
 mod studio;
 mod synth_editor;
@@ -119,7 +120,7 @@ enum Command {
     Audition(usize, u8, f32),
     Sampler(usize, SamplerSettings),
     Preview(usize),
-    BrowserPreview(Sample),
+    BrowserPreview(preview::Frames),
     StopBrowserPreview,
     Pitch(usize, f32),
     Gain(usize, f32),
@@ -203,6 +204,7 @@ fn main() -> eframe::Result {
 // Ownership is moved here solely to defer destruction to the UI thread.
 #[allow(dead_code)]
 enum Retired {
+    Preview(preview::Frames),
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),
     Pattern(Box<Pattern>),
     Engine(Box<Engine>),

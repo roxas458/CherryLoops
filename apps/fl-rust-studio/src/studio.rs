@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct Studio {
+    pub(super) preview_report: Option<std::sync::mpsc::Receiver<String>>,
     pub(super) media: media::Media,
     pub(super) pre_masks: [u32; 32],
     pub(super) solo_safe: [bool; 32],
@@ -166,6 +167,7 @@ impl Studio {
             pattern[0][i] = true;
         }
         Self {
+            preview_report: None,
             media: media::Media::default(),
             pre_masks: [0; 32],
             solo_safe: [false; 32],
