@@ -1,3 +1,4 @@
+mod audio_editor;
 mod browser_panel;
 mod effect_editor;
 mod menu_bar;

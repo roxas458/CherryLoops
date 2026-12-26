@@ -129,6 +129,7 @@ impl eframe::App for Studio {
                 });
         }
         self.settings_window(ctx);
+        self.audio_editor_window(ctx);
         let mut mixer_open = self.mixer_open;
         if mixer_open && !self.mixer_docked {
             egui::Window::new("Mixer")

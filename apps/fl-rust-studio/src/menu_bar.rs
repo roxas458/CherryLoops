@@ -138,6 +138,7 @@ impl Studio {
                     }
                 });
                 ui.menu_button(tr(self.russian, "View", "Вид"), |ui| {
+                    ui.checkbox(&mut self.audio_editor.open, "Audio Editor");
                     ui.checkbox(
                         &mut self.browser,
                         tr(self.russian, "Sample browser", "Браузер сэмплов"),

@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct Studio {
+    pub(super) audio_editor: audio_editor::AudioEditor,
     pub(super) preview_report: Option<std::sync::mpsc::Receiver<String>>,
     pub(super) media: media::Media,
     pub(super) pre_masks: [u32; 32],
@@ -167,6 +168,7 @@ impl Studio {
             pattern[0][i] = true;
         }
         Self {
+            audio_editor: audio_editor::AudioEditor::default(),
             preview_report: None,
             media: media::Media::default(),
             pre_masks: [0; 32],

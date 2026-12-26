@@ -1,3 +1,4 @@
+pub mod editing;
 mod dsp;
 mod mixer;
 #[cfg(test)]
