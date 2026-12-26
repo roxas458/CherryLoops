@@ -23,6 +23,7 @@ impl Studio {
             })
             .collect();
         ProjectFile {
+            session_slots:self.session_slots,
             audio: self.media.items.clone(),
             automation:self.automation.clone(),
             pre_masks: self.pre_masks.to_vec(),
@@ -158,6 +159,7 @@ impl Studio {
         {
             return Err("Invalid channel metadata".into());
         }
+        if p.session_slots.iter().flatten().flatten().any(|&i|i>=p.patterns.len()){return Err("Invalid session slot".into());}
         if p.format_version != 1
             || !(20.0..=300.0).contains(&p.bpm)
             || p.patterns.is_empty()
@@ -309,6 +311,7 @@ impl Studio {
         self.disconnect_midi();
         self.media = media::Media::restore(p.audio, path);
         self.tempo_map = p.tempo_map;
+        self.session_slots=p.session_slots;
         self.automation=p.automation;
         self.bpm = p.bpm;
         self.refresh_timeline();

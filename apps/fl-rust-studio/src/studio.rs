@@ -1,5 +1,8 @@
 use super::*;
 pub(super) struct Studio {
+    pub(super) session_slots: [[Option<usize>;8];8],
+    pub(super) session_open: bool,
+    pub(super) plugin_manager: session_view::PluginManager,
     pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
     pub(super) automation_open: bool,
     pub(super) recorder: recording::Recorder,
@@ -175,6 +178,9 @@ impl Studio {
             recorder: recording::Recorder::default(),
             automation:vec![],
             automation_open:false,
+            session_slots:[[None;8];8],
+            session_open:false,
+            plugin_manager:Default::default(),
             preview_report: None,
             media: media::Media::default(),
             pre_masks: [0; 32],

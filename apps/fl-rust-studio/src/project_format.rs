@@ -8,6 +8,8 @@ pub(super) struct ProjectPattern {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectFile {
     #[serde(default)]
+    pub(super) session_slots: [[Option<usize>;8];8],
+    #[serde(default)]
     pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
     #[serde(default)]
     pub(super) audio: Vec<media::Region>,
@@ -54,6 +56,7 @@ pub(super) struct ProjectFile {
 impl ProjectFile {
     pub(super) fn empty() -> Self {
         ProjectFile {
+            session_slots:[[None;8];8],
             audio: vec![],
             automation:vec![],
             pre_masks: Vec::new(),
