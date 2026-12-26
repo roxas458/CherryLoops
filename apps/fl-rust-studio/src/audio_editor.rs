@@ -13,6 +13,7 @@ pub(super) struct AudioEditor {
     spectrum: Vec<f32>,
     stretch_percent: f32,
     semitones: f32,
+    pending: Option<(usize, usize, std::sync::mpsc::Receiver<Option<Vec<[f32;2]>>>)>,
 }
 impl AudioEditor {
     fn checkpoint(&mut self) -> bool {
@@ -33,9 +34,32 @@ impl AudioEditor {
 }
 impl Studio {
     pub(super) fn audio_editor_window(&mut self, ctx: &egui::Context) {
+        let e=&mut self.audio_editor;
+        if let Some((a,b,rx))=e.pending.take(){
+            match rx.try_recv(){
+                Ok(Some(frames))=>{
+                    if e.sample.as_ref().is_some_and(|s| b<=s.frames.len() && s.frames.len()-(b-a)+frames.len()<=4_000_000) && e.checkpoint(){
+                        let len=frames.len();
+                        e.sample.as_mut().unwrap().frames.splice(a..b,frames);
+                        e.selection=[a,a+len];e.refresh();
+                        self.status="Audio transform complete".into();
+                    }else{self.status="Audio transform exceeds memory limit".into();}
+                }
+                Ok(None)=>self.status="Unsupported transform".into(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)=>self.status="Audio transform worker failed".into(),
+                Err(std::sync::mpsc::TryRecvError::Empty)=>{
+                    e.pending=Some((a,b,rx));
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                }
+            }
+        }
         let mut open = self.audio_editor.open;
         if !open { return; }
         egui::Window::new("Audio Editor").open(&mut open).default_width(650.0).show(ctx, |ui| {
+            if self.audio_editor.pending.is_some(){
+                ui.spinner();ui.label("Processing audio in background...");
+                return;
+            }
             if ui.button("Open audio...").clicked() {
                 if let Some(path) = rfd::FileDialog::new().add_filter("Audio", &["wav","mp3","flac","ogg","m4a"]).pick_file() {
                     match Sample::load(path) {
@@ -126,12 +150,18 @@ impl Studio {
             });
             if transform {
                 let sample=e.sample.as_ref().unwrap();
-                let result=fl_rust_audio::stretch::transform(&sample.frames[a..b],sample.rate,e.stretch_percent as f64/100.,e.semitones as f64);
-                match result {
-                    Some(frames) if n-(b-a)+frames.len()<=4_000_000=>{
-                        if e.checkpoint(){let len=frames.len();e.sample.as_mut().unwrap().frames.splice(a..b,frames);e.selection=[a,a+len];e.refresh();}
-                    }
-                    _=>self.status="Unsupported transform length or ratio".into(),
+                if n>4_000_000 {self.status="Edit exceeds memory limit".into();return;}
+                let input=sample.frames[a..b].to_vec();
+                let rate=sample.rate;
+                let duration=e.stretch_percent as f64/100.;
+                let pitch=e.semitones as f64;
+                let (tx,rx)=std::sync::mpsc::sync_channel(1);
+                match std::thread::Builder::new().name("audio-transform".into()).spawn(move || {
+                    let result=fl_rust_audio::stretch::transform(&input,rate,duration,pitch);
+                    let _=tx.send(result);
+                }){
+                    Ok(_)=>{e.pending=Some((a,b,rx));ctx.request_repaint_after(std::time::Duration::from_millis(50));}
+                    Err(err)=>self.status=err.to_string(),
                 }
                 return;
             }
