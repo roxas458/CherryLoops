@@ -192,7 +192,7 @@ impl Engine {
             let v = &self.voices[n.ch];
             let cfg = v.settings;
             let dt = 1.0 / self.sample_rate;
-            let synth = self.synths[n.ch];
+            let synth = self.synths[n.ch].map(|s|automation::synth_at(s,n.ch,&self.automation,if self.playing&&self.song{Some(self.beat)}else{None}));
             let held = synth.map_or_else(|| cfg.level(n.age, f64::INFINITY), |s| s.envelope(n.age));
             if n.remaining <= 0.0 && n.release.is_none() {
                 n.release = Some((0.0, held));

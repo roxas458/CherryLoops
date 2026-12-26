@@ -14,18 +14,27 @@ impl Studio {
     for slot in 0..10{if self.effects[bus][slot].kind!=fl_rust_audio::effects::Kind::Empty{targets.push((format!("FX {} wet",slot+1),Target::FxWet(slot)));targets.push((format!("FX {} amount",slot+1),Target::FxAmount(slot)));}}
     ui.horizontal_wrapped(|ui|{for (name,target) in targets{
      if ui.add_enabled(!lanes.iter().any(|l|l.bus==bus&&l.target==target),egui::Button::new(name)).clicked(){
-      let value=match target{Target::Gain=>self.mixer[bus].gain,Target::Pan=>self.mixer[bus].pan,Target::FxWet(s)=>self.effects[bus][s].wet,Target::FxAmount(s)=>self.effects[bus][s].amount};
+      let value=match target{Target::Gain=>self.mixer[bus].gain,Target::Pan=>self.mixer[bus].pan,Target::FxWet(s)=>self.effects[bus][s].wet,Target::FxAmount(s)=>self.effects[bus][s].amount,_=>0.0};
       lanes.push(Lane{bus,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}]});changed=true;
      }
     }
     });
    });
+   let ch=self.selected.min(31);
+   if let Some(s)=self.synths[ch]{
+    ui.label(format!("Synth channel {}",ch+1));
+    ui.horizontal_wrapped(|ui|{
+     for (name,target,value) in [("Cutoff",Target::SynthCutoff,s.cutoff),("Resonance",Target::SynthResonance,s.resonance),("Osc mix",Target::SynthMix,s.mix),("Noise",Target::SynthNoise,s.noise)]{
+      if ui.add_enabled(!lanes.iter().any(|l|l.bus==ch&&l.target==target),egui::Button::new(name)).clicked(){lanes.push(Lane{bus:ch,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}]});changed=true;}
+     }
+    });
+   }
    let mut remove=None;
    egui::ScrollArea::vertical().max_height(440.).show(ui,|ui|{
     for (i,l) in lanes.iter_mut().enumerate(){
      ui.push_id(i,|ui|{
       ui.horizontal(|ui|{ui.label(format!("Bus {} / {:?}",l.bus+1,l.target));if ui.button("Remove lane").clicked(){remove=Some(i);}});
-      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0,_=>0.0..=1.0};
+      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0,Target::SynthCutoff=>20.0..=20000.0,Target::SynthResonance=>0.5..=10.0,_=>0.0..=1.0};
       let mut delete=None;
       for j in 0..l.points.len(){
        let lo=if j==0{0.}else{l.points[j-1].beat+0.001};

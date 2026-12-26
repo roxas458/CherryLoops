@@ -21,6 +21,25 @@ impl Studio {
             }
         });
         self.audio_controls(ui);
+        ui.collapsing("Automation clips",|ui|{
+            if ui.button("Edit automation").clicked(){self.automation_open=true;}
+            let mut lanes=self.automation.clone();
+            let mut changed=false;
+            for (i,l) in lanes.iter_mut().enumerate(){
+                ui.push_id(i,|ui|{
+                    let first=l.points.first().map_or(0.,|p|p.beat);
+                    let end=l.points.last().map_or(first,|p|p.beat);
+                    let mut start=first;
+                    ui.horizontal(|ui|{
+                        ui.label(format!("{:?} {} ({} points)",l.target,l.bus+1,l.points.len()));
+                        if ui.add(egui::DragValue::new(&mut start).range(0.0..=(1024.0-(end-first)).max(0.)).speed(0.25).prefix("Start ")).changed(){
+                            for p in &mut l.points{p.beat+=start-first;}changed=true;
+                        }
+                    });
+                });
+            }
+            if changed&&lanes.iter().all(fl_rust_audio::automation::Lane::valid)&&self.send(Command::Automation(lanes.clone())){self.automation=lanes;}
+        });
         egui::ScrollArea::both().show(ui, |ui| {
             let w = self.timeline_zoom;
             let h = 40.0;

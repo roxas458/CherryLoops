@@ -62,5 +62,5 @@ impl crate::Engine {
 
 impl crate::Engine {
  pub fn native_latency_samples(&self)->[u32;32]{std::array::from_fn(|i|self.buses[i].fx.iter().filter(|f|f.enabled).map(|f|f.latency_samples()).sum())}
- pub fn prepare_native_pdc(&self)->Option<Runtime>{self.prepare_pdc(self.native_latency_samples())}
+ pub fn prepare_native_pdc(&self)->Option<Runtime>{let latency=self.native_latency_samples();if latency.iter().all(|&n|n==0){None}else{self.prepare_pdc(latency)}}
 }
