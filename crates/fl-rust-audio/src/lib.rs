@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod stretch;
 pub mod recording;
 pub mod editing;
@@ -139,6 +140,8 @@ impl Default for MixerStrip {
     }
 }
 pub struct Engine {
+    automation: Vec<automation::Lane>,
+    automation_beat:f64,
     monitor: Option<(usize, [f32;2])>,
     tempo_map: Vec<(usize, f64)>,
     base_bpm: f64,
@@ -206,6 +209,8 @@ impl Engine {
             pattern[0][step] = true;
         }
         Self {
+            automation:vec![],
+            automation_beat:0.,
             monitor: None,
             synths: [None; 32],
             last_pitch: [0.0; 32],

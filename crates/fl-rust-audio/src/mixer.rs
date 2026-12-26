@@ -173,7 +173,8 @@ impl Engine {
     }
     pub(super) fn process_bus_pair(&mut self, i: usize, frame: [f32; 2]) -> ([f32; 2], [f32; 2]) {
         let cfg = self.config();
-        self.buses[i].process(frame, self.mixer[i], self.eq_gain[i], cfg)
+        let strip=self.automated_strip(i);
+        self.buses[i].process(frame, strip, self.eq_gain[i], cfg)
     }
     pub(super) fn process_bus(&mut self, i: usize, frame: [f32; 2]) -> [f32; 2] {
         self.process_bus_pair(i, frame).1
