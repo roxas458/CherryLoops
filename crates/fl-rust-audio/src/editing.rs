@@ -83,3 +83,23 @@ mod tests {
         assert!(export(&s, &p).is_err());
     }
 }
+
+/// Windowed 1024-point spectrum, bounded work on the editor thread.
+pub fn spectrum(frames:&[[f32;2]])->Vec<f32>{
+    const N:usize=1024;
+    let mut x=[0.0_f64;N];
+    for (i,f) in frames.iter().take(N).enumerate(){
+        x[i]=(f[0] as f64+f[1] as f64)*0.5*(0.5-0.5*(std::f64::consts::TAU*i as f64/(N-1) as f64).cos());
+    }
+    (0..=N/2).map(|k|{
+        let (mut re,mut im)=(0.,0.);
+        for (i,v) in x.iter().enumerate(){let a=std::f64::consts::TAU*k as f64*i as f64/N as f64;re+=v*a.cos();im-=v*a.sin();}
+        (re.hypot(im)*4./N as f64) as f32
+    }).collect()
+}
+#[test]
+fn spectrum_tone(){
+    let f:Vec<_>=(0..1024).map(|i|[(std::f32::consts::TAU*32.*i as f32/1024.).sin();2]).collect();
+    let bins=spectrum(&f);
+    assert_eq!(bins.iter().enumerate().max_by(|a,b|a.1.total_cmp(b.1)).unwrap().0,32);
+}
