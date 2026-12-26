@@ -1,5 +1,7 @@
 use super::*;
 pub(super) struct Studio {
+    pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
+    pub(super) automation_open: bool,
     pub(super) recorder: recording::Recorder,
     pub(super) audio_editor: audio_editor::AudioEditor,
     pub(super) preview_report: Option<std::sync::mpsc::Receiver<String>>,
@@ -171,6 +173,8 @@ impl Studio {
         Self {
             audio_editor: audio_editor::AudioEditor::default(),
             recorder: recording::Recorder::default(),
+            automation:vec![],
+            automation_open:false,
             preview_report: None,
             media: media::Media::default(),
             pre_masks: [0; 32],

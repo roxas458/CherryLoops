@@ -8,6 +8,8 @@ pub(super) struct ProjectPattern {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectFile {
     #[serde(default)]
+    pub(super) automation: Vec<fl_rust_audio::automation::Lane>,
+    #[serde(default)]
     pub(super) audio: Vec<media::Region>,
     #[serde(default)]
     pub(super) pre_masks: Vec<u32>,
@@ -53,6 +55,7 @@ impl ProjectFile {
     pub(super) fn empty() -> Self {
         ProjectFile {
             audio: vec![],
+            automation:vec![],
             pre_masks: Vec::new(),
             solo_safe: Vec::new(),
             bus_groups: Vec::new(),

@@ -85,6 +85,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     break;
                 };
                 match cmd {
+                    Command::Automation(v)=>{let _=retired.push(Retired::Automation(engine.swap_automation(v)));}
                     Command::Monitor(rx,bus)=>{
                         if let Some((old,_))=monitor.replace((rx,bus)){let _=retired.push(Retired::Monitor(old));}
                     }

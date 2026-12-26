@@ -1,3 +1,4 @@
+mod automation_editor;
 mod recording;
 mod audio_editor;
 mod browser_panel;
@@ -92,6 +93,7 @@ impl Default for Meter {
     }
 }
 enum Command {
+    Automation(Vec<fl_rust_audio::automation::Lane>),
     Monitor(Consumer<[f32;2]>,usize),
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),
     LiveOn(usize, u8, f32),
@@ -207,6 +209,7 @@ fn main() -> eframe::Result {
 // Ownership is moved here solely to defer destruction to the UI thread.
 #[allow(dead_code)]
 enum Retired {
+    Automation(Vec<fl_rust_audio::automation::Lane>),
     Monitor(Consumer<[f32;2]>),
     Preview(preview::Frames),
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),

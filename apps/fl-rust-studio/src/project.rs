@@ -24,6 +24,7 @@ impl Studio {
             .collect();
         ProjectFile {
             audio: self.media.items.clone(),
+            automation:self.automation.clone(),
             pre_masks: self.pre_masks.to_vec(),
             solo_safe: self.solo_safe.to_vec(),
             bus_groups: self.bus_groups.to_vec(),
@@ -218,6 +219,7 @@ impl Studio {
         }
         let mut engine = Box::new(Engine::new(self.meter.rate.load(Ordering::Relaxed), p.bpm));
         engine.enable_parameter_smoothing(true);
+        if !engine.swap_automation(p.automation.clone()).is_empty(){return Err("Invalid automation".into());}
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t| (t.step, t.bpm)).collect()) {
             return Err("Invalid tempo map".into());
         }
@@ -307,6 +309,7 @@ impl Studio {
         self.disconnect_midi();
         self.media = media::Media::restore(p.audio, path);
         self.tempo_map = p.tempo_map;
+        self.automation=p.automation;
         self.bpm = p.bpm;
         self.refresh_timeline();
         self.bank = bank;

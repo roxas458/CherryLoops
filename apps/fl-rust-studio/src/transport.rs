@@ -26,6 +26,7 @@ impl Studio {
                 {
                     self.midi_record = !self.midi_record;
                 }
+                if ui.button("Automation").clicked(){self.automation_open=true;}
                 if ui.button("Audio REC").clicked() { self.recorder.open = true; }
                 ui.separator();
                 let mut looping = self.looping;
