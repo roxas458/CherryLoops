@@ -1,3 +1,4 @@
+pub mod recording;
 pub mod editing;
 mod dsp;
 mod mixer;

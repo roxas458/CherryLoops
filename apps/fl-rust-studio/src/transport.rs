@@ -26,6 +26,7 @@ impl Studio {
                 {
                     self.midi_record = !self.midi_record;
                 }
+                if ui.button("Audio REC").clicked() { self.recorder.open = true; }
                 ui.separator();
                 let mut looping = self.looping;
                 if ui.checkbox(&mut looping, "Loop").changed() && self.send(Command::Loop(looping))

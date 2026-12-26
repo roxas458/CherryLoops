@@ -1,3 +1,4 @@
+mod recording;
 mod audio_editor;
 mod browser_panel;
 mod effect_editor;
