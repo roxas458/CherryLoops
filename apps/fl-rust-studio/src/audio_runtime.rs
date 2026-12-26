@@ -129,9 +129,6 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     Command::MixerBatch(batch) => {
                         engine.set_mixer_batch(batch);
                     }
-                    Command::Mixer(b, s) => {
-                        engine.set_mixer(b, s);
-                    }
                     Command::Store(i, p) => {
                         engine.store_pattern(i, *p);
                         let _ = retired.push(Retired::Pattern(p));
@@ -243,6 +240,9 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
             }
             meter.left.store(peak[0].to_bits(), Ordering::Relaxed);
             meter.right.store(peak[1].to_bits(), Ordering::Relaxed);
+            meter
+                .beat
+                .store((engine.beat() as f32).to_bits(), Ordering::Relaxed);
             meter.step.store(
                 engine.current_step().map_or(0, |s| s as u32 + 1),
                 Ordering::Relaxed,

@@ -12,17 +12,17 @@ impl Studio {
                 .as_ref()
                 .is_none_or(|(_, original, _)| *original == old)
             {
-                self.record_routing(RoutingEdit::Notes(
+                self.record_edit(Edit::Notes(
                     self.pattern_id,
                     ch,
                     old,
                     self.notes[ch].clone(),
                 ));
             }
-            self.routing_redo.clear();
+            self.redo_stack.clear();
         }
     }
     pub(super) fn history(&mut self, redo: bool) {
-        self.routing_history(redo);
+        self.apply_history(redo);
     }
 }

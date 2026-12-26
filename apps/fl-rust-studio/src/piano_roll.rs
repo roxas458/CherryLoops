@@ -345,7 +345,7 @@ impl Studio {
                     let x = r.left() + 64.0 - offset + (current - 1) as f32 * cell.x;
                     grid_p.line_segment(
                         [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
-                        egui::Stroke::new(1.5, egui::Color32::GOLD),
+                        egui::Stroke::new(1.5_f32, egui::Color32::GOLD),
                     );
                 }
                 if let Some(pos) = response.interact_pointer_pos() {
@@ -513,7 +513,7 @@ impl Studio {
             let y = vr.bottom() - level * vr.height();
             ui.painter().line_segment(
                 [egui::pos2(vr.left() + 64.0, y), egui::pos2(vr.right(), y)],
-                egui::Stroke::new(0.5, egui::Color32::DARK_GRAY),
+                egui::Stroke::new(0.5_f32, egui::Color32::DARK_GRAY),
             );
             ui.painter().text(
                 egui::pos2(vr.left() + 4.0, y),
@@ -532,7 +532,7 @@ impl Studio {
             ui.painter().line_segment(
                 [egui::pos2(x, vr.bottom()), egui::pos2(x, y)],
                 egui::Stroke::new(
-                    3.0,
+                    3.0_f32,
                     if self.multi.contains(&index) {
                         egui::Color32::GOLD
                     } else {

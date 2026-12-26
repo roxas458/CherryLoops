@@ -41,14 +41,14 @@ impl Studio {
                 ui.label(tr(ru, "Name", "Название"));
                 let old = self.bus_names[from].clone();
                 if ui.text_edit_singleline(&mut self.bus_names[from]).changed() {
-                    self.record_routing(RoutingEdit::Name(from, old, self.bus_names[from].clone()));
+                    self.record_edit(Edit::Name(from, old, self.bus_names[from].clone()));
                 }
                 let old = self.bus_colors[from];
                 if ui
                     .color_edit_button_srgb(&mut self.bus_colors[from])
                     .changed()
                 {
-                    self.record_routing(RoutingEdit::Color(from, old, self.bus_colors[from]));
+                    self.record_edit(Edit::Color(from, old, self.bus_colors[from]));
                 }
             });
             ui.horizontal(|ui| {
@@ -58,25 +58,25 @@ impl Studio {
                     .add(egui::DragValue::new(&mut self.bus_groups[from]).range(0..=8))
                     .changed()
                 {
-                    self.record_routing(RoutingEdit::Group(from, old, self.bus_groups[from]));
+                    self.record_edit(Edit::Group(from, old, self.bus_groups[from]));
                 }
                 if ui
                     .add_enabled(
-                        !self.routing_undo.is_empty(),
+                        !self.undo_stack.is_empty(),
                         egui::Button::new(tr(ru, "Undo routing", "Отменить маршрут")),
                     )
                     .clicked()
                 {
-                    self.routing_history(false);
+                    self.apply_history(false);
                 }
                 if ui
                     .add_enabled(
-                        !self.routing_redo.is_empty(),
+                        !self.redo_stack.is_empty(),
                         egui::Button::new(tr(ru, "Redo routing", "Повторить маршрут")),
                     )
                     .clicked()
                 {
-                    self.routing_history(true);
+                    self.apply_history(true);
                 }
             });
             self.routing_graph(ui, from);
@@ -86,7 +86,7 @@ impl Studio {
                 .changed()
                 && self.send(Command::SoloSafe(from, safe))
             {
-                self.record_routing(RoutingEdit::Safe(from, self.solo_safe[from], safe));
+                self.record_edit(Edit::Safe(from, self.solo_safe[from], safe));
                 self.solo_safe[from] = safe;
             }
             let mut direct = self.direct[from];
@@ -95,7 +95,7 @@ impl Studio {
                 .changed()
                 && self.send(Command::Direct(from, direct))
             {
-                self.record_routing(RoutingEdit::Direct(from, self.direct[from], direct));
+                self.record_edit(Edit::Direct(from, self.direct[from], direct));
                 self.direct[from] = direct;
             }
             egui::ScrollArea::vertical()
@@ -130,7 +130,7 @@ impl Studio {
                                     .changed()
                                     && self.send(Command::SendPre(from, to, pre))
                                 {
-                                    self.record_routing(RoutingEdit::Pre(from, to, !pre, pre));
+                                    self.record_edit(Edit::Pre(from, to, !pre, pre));
                                     if pre {
                                         self.pre_masks[from] |= 1u32 << to;
                                     } else {
@@ -164,16 +164,16 @@ impl Studio {
                                 } else if self.send(Command::Send(from, to, gain)) {
                                     if !merge
                                         || !merge_send_edit(
-                                            &mut self.routing_undo,
+                                            &mut self.undo_stack,
                                             from,
                                             to,
                                             old,
                                             gain,
                                         )
                                     {
-                                        self.record_routing(RoutingEdit::Send(from, to, old, gain));
+                                        self.record_edit(Edit::Send(from, to, old, gain));
                                     }
-                                    self.routing_redo.clear();
+                                    self.redo_stack.clear();
                                     self.sends[from][to] = gain;
                                 }
                             }
@@ -199,12 +199,12 @@ pub(super) fn send_knob(ui: &mut egui::Ui, gain: &mut f32) -> (bool, bool) {
     p.circle_stroke(
         c,
         14.0,
-        egui::Stroke::new(1.0, ui.visuals().widgets.inactive.fg_stroke.color),
+        egui::Stroke::new(1.0_f32, ui.visuals().widgets.inactive.fg_stroke.color),
     );
     let angle = std::f32::consts::PI * (0.75 + 1.5 * *gain);
     p.line_segment(
         [c, c + egui::vec2(angle.cos(), angle.sin()) * 11.0],
-        egui::Stroke::new(2.0, egui::Color32::LIGHT_GREEN),
+        egui::Stroke::new(2.0_f32, egui::Color32::LIGHT_GREEN),
     );
     let state = (
         response.dragged() && !response.drag_started(),
@@ -232,25 +232,25 @@ impl Studio {
                     if gain > 0.0 {
                         ui.painter().line_segment(
                             [source, egui::pos2(source.x, r.center().y)],
-                            egui::Stroke::new(1.5, color),
+                            egui::Stroke::new(1.5_f32, color),
                         );
                         ui.painter().line_segment(
                             [
                                 egui::pos2(source.x, r.center().y),
                                 egui::pos2(pos.x, r.center().y),
                             ],
-                            egui::Stroke::new(1.5, color),
+                            egui::Stroke::new(1.5_f32, color),
                         );
                         ui.painter().line_segment(
                             [egui::pos2(pos.x, r.center().y), pos],
-                            egui::Stroke::new(1.5, color),
+                            egui::Stroke::new(1.5_f32, color),
                         );
                     }
                     let hit = egui::Rect::from_center_size(pos, egui::vec2(28.0, 26.0));
                     let response =
                         ui.interact(hit, ui.id().with(("send_node", to)), egui::Sense::click());
                     ui.painter()
-                        .circle_stroke(pos, 10.0, egui::Stroke::new(1.5, color));
+                        .circle_stroke(pos, 10.0, egui::Stroke::new(1.5_f32, color));
                     ui.painter().text(
                         pos,
                         egui::Align2::CENTER_CENTER,
@@ -283,7 +283,7 @@ impl Studio {
                             )
                             .into();
                         } else if self.send(Command::Send(from, to, next)) {
-                            self.record_routing(RoutingEdit::Send(from, to, gain, next));
+                            self.record_edit(Edit::Send(from, to, gain, next));
                             self.sends[from][to] = next;
                         }
                     }
@@ -294,147 +294,14 @@ impl Studio {
     }
 }
 
-#[derive(Clone)]
-pub(super) enum RoutingEdit {
-    Audio(Vec<media::Region>, Vec<media::Region>),
-    Batch(usize, [Option<MixerStrip>; 33], [Option<MixerStrip>; 33]),
-    Notes(usize, usize, Vec<PianoNote>, Vec<PianoNote>),
-    Name(usize, String, String),
-    Color(usize, [u8; 3], [u8; 3]),
-    Group(usize, u8, u8),
-    Pre(usize, usize, bool, bool),
-    Safe(usize, bool, bool),
-    Send(usize, usize, f32, f32),
-    Direct(usize, bool, bool),
-}
-impl Studio {
-    pub(super) fn record_routing(&mut self, e: RoutingEdit) {
-        if self.routing_undo.len() >= 256 {
-            self.routing_undo.remove(0);
-        }
-        self.routing_undo.push(e);
-        self.routing_redo.clear();
-    }
-    pub(super) fn routing_history(&mut self, redo: bool) {
-        let edit = if redo {
-            self.routing_redo.last()
-        } else {
-            self.routing_undo.last()
-        }
-        .cloned();
-        let Some(e) = edit else {
-            return;
-        };
-        let ok = match e.clone() {
-            RoutingEdit::Audio(old, new) => {
-                self.media.replace(if redo { new } else { old });
-                true
-            }
-            RoutingEdit::Batch(_, old, new) => {
-                let batch = if redo { new } else { old };
-                if self.send(Command::MixerBatch(batch)) {
-                    for (i, v) in batch.into_iter().enumerate() {
-                        if let Some(v) = v {
-                            self.mixer[i] = v;
-                        }
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
-            RoutingEdit::Notes(id, ch, old, new) => {
-                if id != self.pattern_id {
-                    self.status = "Select the edited pattern before undo/redo".into();
-                    false
-                } else {
-                    let notes = if redo { new } else { old };
-                    let mut packed = [None; 128];
-                    for (i, n) in notes.iter().take(128).enumerate() {
-                        packed[i] = Some(*n);
-                    }
-                    if self.send(Command::Notes(ch, packed)) {
-                        self.notes[ch] = notes;
-                        self.note_selected = None;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            }
-            RoutingEdit::Name(i, old, new) => {
-                self.bus_names[i] = if redo { new } else { old };
-                true
-            }
-            RoutingEdit::Color(i, old, new) => {
-                self.bus_colors[i] = if redo { new } else { old };
-                true
-            }
-            RoutingEdit::Group(i, old, new) => {
-                self.bus_groups[i] = if redo { new } else { old };
-                true
-            }
-            RoutingEdit::Pre(i, j, old, new) => {
-                let v = if redo { new } else { old };
-                if self.send(Command::SendPre(i, j, v)) {
-                    if v {
-                        self.pre_masks[i] |= 1u32 << j;
-                    } else {
-                        self.pre_masks[i] &= !(1u32 << j);
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
-            RoutingEdit::Safe(i, old, new) => {
-                let v = if redo { new } else { old };
-                if self.send(Command::SoloSafe(i, v)) {
-                    self.solo_safe[i] = v;
-                    true
-                } else {
-                    false
-                }
-            }
-            RoutingEdit::Send(i, j, old, new) => {
-                let v = if redo { new } else { old };
-                if self.send(Command::Send(i, j, v)) {
-                    self.sends[i][j] = v;
-                    true
-                } else {
-                    false
-                }
-            }
-            RoutingEdit::Direct(i, old, new) => {
-                let v = if redo { new } else { old };
-                if self.send(Command::Direct(i, v)) {
-                    self.direct[i] = v;
-                    true
-                } else {
-                    false
-                }
-            }
-        };
-        if ok {
-            if redo {
-                self.routing_redo.pop();
-                self.routing_undo.push(e);
-            } else {
-                self.routing_undo.pop();
-                self.routing_redo.push(e);
-            }
-        }
-    }
-}
-
 pub(super) fn merge_send_edit(
-    history: &mut [RoutingEdit],
+    history: &mut [Edit],
     from: usize,
     to: usize,
     old: f32,
     new: f32,
 ) -> bool {
-    if let Some(RoutingEdit::Send(i, j, _, last)) = history.last_mut() {
+    if let Some(Edit::Send(i, j, _, last)) = history.last_mut() {
         if *i == from && *j == to && *last == old {
             *last = new;
             return true;
@@ -443,13 +310,13 @@ pub(super) fn merge_send_edit(
     false
 }
 #[cfg(test)]
-mod routing_history_tests {
+mod apply_history_tests {
     use super::*;
     #[test]
     fn continuous_send_drag_preserves_original_value() {
-        let mut h = vec![RoutingEdit::Send(0, 1, 0.2, 0.3)];
+        let mut h = vec![Edit::Send(0, 1, 0.2, 0.3)];
         assert!(merge_send_edit(&mut h, 0, 1, 0.3, 0.8));
-        assert!(matches!(&h[0],RoutingEdit::Send(0,1,a,b) if *a==0.2&&*b==0.8));
+        assert!(matches!(&h[0],Edit::Send(0,1,a,b) if *a==0.2&&*b==0.8));
         assert!(!merge_send_edit(&mut h, 0, 2, 0.8, 0.9));
     }
 }

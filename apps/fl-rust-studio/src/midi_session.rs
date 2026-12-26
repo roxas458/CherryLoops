@@ -74,6 +74,7 @@ impl Studio {
                                             .clamp(20.0, 300.0);
                                         if self.send(Command::Bpm(bpm)) {
                                             self.bpm = bpm;
+                                            self.refresh_timeline();
                                         }
                                     }
                                 }

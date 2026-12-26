@@ -252,15 +252,15 @@ impl Studio {
                     }
                 }
                 if merge {
-                    if let Some(RoutingEdit::Batch(b, _, after)) = self.routing_undo.last_mut() {
+                    if let Some(Edit::Batch(b, _, after)) = self.undo_stack.last_mut() {
                         if *b == bus {
                             *after = batch;
-                            self.routing_redo.clear();
+                            self.redo_stack.clear();
                             return;
                         }
                     }
                 }
-                self.record_routing(RoutingEdit::Batch(bus, before, batch));
+                self.record_edit(Edit::Batch(bus, before, batch));
             }
         }
     }

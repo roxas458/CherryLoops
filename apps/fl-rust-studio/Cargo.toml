@@ -15,6 +15,7 @@ eframe = { version = "0.31", features = ["persistence"] }
 serde = { version = "1", features = ["derive"] }
 rfd = "0.15"
 rtrb = "0.3"
+tempfile = "3"
 
 [[bin]]
 name = "FLRust"

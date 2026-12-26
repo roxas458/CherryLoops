@@ -65,7 +65,7 @@ impl Studio {
                 p.line_segment(
                     [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
                     egui::Stroke::new(
-                        if step % 16 == 0 { 1.5 } else { 0.5 },
+                        if step % 16 == 0 { 1.5 } else { 0.5_f32 },
                         egui::Color32::from_gray(19),
                     ),
                 );
@@ -115,7 +115,7 @@ impl Studio {
                                 egui::pos2(x, y),
                                 egui::pos2((x + n.length as f32 * w).min(rect.right()), y),
                             ],
-                            egui::Stroke::new(1.0, egui::Color32::LIGHT_GREEN),
+                            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GREEN),
                         );
                     }
                 }
@@ -124,10 +124,12 @@ impl Studio {
             if self.song {
                 let step = self.meter.step.load(Ordering::Relaxed);
                 if step > 0 {
-                    let x = r.left() + 80.0 + (step - 1) as f32 * w;
+                    let x = r.left()
+                        + 80.0
+                        + f32::from_bits(self.meter.beat.load(Ordering::Relaxed)) * 4. * w;
                     p.line_segment(
                         [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
-                        egui::Stroke::new(2.0, egui::Color32::GOLD),
+                        egui::Stroke::new(2.0_f32, egui::Color32::GOLD),
                     );
                 }
             }
@@ -240,18 +242,18 @@ impl Studio {
                     });
                     self.commit_clips(clips.clone());
                 } else if response.drag_started() {
-                    let (s, t) = locate(pos - response.drag_delta());
+                    let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+                    let (s, t) = locate(origin);
                     if let Some(i) = hit(s, t) {
-                        self.clip_drag = Some((i, clips[i]));
+                        self.clip_drag = Some((i, clips[i], origin));
                     }
                 }
                 if response.dragged() {
-                    if let Some((i, c)) = self.clip_drag {
+                    if let Some((i, c, origin)) = self.clip_drag {
                         if i < clips.len() {
                             let snap = self.playlist_snap as i32;
-                            let dx =
-                                (response.drag_delta().x / w / snap as f32).round() as i32 * snap;
-                            let dy = (response.drag_delta().y / h).round() as i32;
+                            let dx = ((pos - origin).x / w / snap as f32).round() as i32 * snap;
+                            let dy = ((pos - origin).y / h).round() as i32;
                             clips[i].start =
                                 (c.start as i32 + dx).clamp(0, 4095 - (4095 % snap)) as usize;
                             clips[i].track = (c.track as i32 + dy).clamp(0, 127) as usize;
@@ -263,7 +265,13 @@ impl Studio {
                 }
             }
             if response.drag_stopped() {
-                self.clip_drag = None;
+                if let Some((i, c, _)) = self.clip_drag.take() {
+                    if self.clips.get(i).is_some_and(|x| *x != c) {
+                        let mut old = self.clips.clone();
+                        old[i] = c;
+                        self.record_edit(Edit::Arrangement(old, self.clips.clone()));
+                    }
+                }
             }
         });
     }

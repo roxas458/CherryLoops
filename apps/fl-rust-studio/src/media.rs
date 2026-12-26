@@ -17,6 +17,7 @@ pub(super) struct Region {
 }
 type Reply = (PathBuf, Result<Arc<Source>, String>);
 pub(super) struct Media {
+    timeline: Timeline,
     pub items: Vec<Region>,
     pub sources: HashMap<PathBuf, Arc<Source>>,
     pub selected: Option<usize>,
@@ -42,6 +43,7 @@ impl Default for Media {
             }
         });
         Self {
+            timeline: Timeline::new(120., []),
             items: vec![],
             sources: HashMap::new(),
             selected: None,
@@ -107,8 +109,12 @@ impl Media {
     }
 }
 impl Studio {
-    pub(super) fn timeline(&self) -> Timeline {
-        Timeline::new(self.bpm, self.tempo_map.iter().map(|p| (p.step, p.bpm)))
+    pub(super) fn timeline(&self) -> &Timeline {
+        &self.media.timeline
+    }
+    pub(super) fn refresh_timeline(&mut self) {
+        self.media.timeline =
+            Timeline::new(self.bpm, self.tempo_map.iter().map(|p| (p.step, p.bpm)));
     }
     pub(super) fn import_audio(&mut self, path: PathBuf, start: f64, track: usize) {
         if self.media.items.len() + self.media.pending.len() >= 128 {
@@ -122,7 +128,7 @@ impl Studio {
         if items == self.media.items || items.len() > 128 || items.iter().any(|r| !r.clip.valid()) {
             return;
         }
-        self.record_routing(RoutingEdit::Audio(self.media.items.clone(), items.clone()));
+        self.record_edit(Edit::Audio(self.media.items.clone(), items.clone()));
         self.media.replace(items);
     }
     pub(super) fn poll_audio(&mut self, ctx: &egui::Context) {

@@ -112,9 +112,9 @@ impl Studio {
                 let t = self.timeline();
                 let mut v = self.media.items.clone();
                 let mut right = row.clone();
-                right.clip = trim(c, at, c.start + c.length, &t);
+                right.clip = trim(c, at, c.start + c.length, t);
                 right.clip.fade_in = 0.;
-                v[i].clip = trim(c, c.start, at, &t);
+                v[i].clip = trim(c, c.start, at, t);
                 v[i].clip.fade_out = 0.;
                 v.insert(i + 1, right);
                 next = Some(v);
@@ -180,6 +180,14 @@ impl Studio {
             }
         }
         if self.media.items.is_empty() {
+            if let Some(pos) = response
+                .interact_pointer_pos()
+                .filter(|p| view.contains(*p))
+            {
+                self.media.cursor = beat(pos);
+                self.media.track = track(pos);
+            }
+
             return false;
         }
         let time = self.timeline();
@@ -291,6 +299,7 @@ impl Studio {
             }
         }
         if let Some((i, c, origin, side)) = self.media.drag {
+            let time = self.timeline();
             if let Some(pos) = response.interact_pointer_pos() {
                 let delta = (((pos.x - origin.x) / scale) as f64 / grid).round() * grid;
                 let end = c.start + c.length;
@@ -302,13 +311,13 @@ impl Studio {
                             .max(time.beat(time.time(c.start) - c.offset))
                             .min(end - min),
                         end,
-                        &time,
+                        time,
                     ),
                     1 => trim(
                         c,
                         c.start,
                         (end + delta).max(c.start + min).min(1024.),
-                        &time,
+                        time,
                     ),
                     _ => AudioClip {
                         start: (c.start + delta).clamp(0., 1024. - c.length),

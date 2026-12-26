@@ -324,7 +324,7 @@ impl Studio {
                 .rect_filled(r, 4.0, egui::Color32::from_gray(25));
             ui.painter().add(egui::Shape::line(
                 pts,
-                egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 190, 160)),
+                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 190, 160)),
             ));
             ui.horizontal(|ui| {
                 changed |= ui
@@ -414,7 +414,7 @@ impl Studio {
                         egui::pos2(x, rect.center().y - h),
                         egui::pos2(x, rect.center().y + h),
                     ],
-                    egui::Stroke::new(1.5, egui::Color32::from_rgb(90, 190, 160)),
+                    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(90, 190, 160)),
                 );
             }
         });

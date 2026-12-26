@@ -1,5 +1,16 @@
+mod browser_panel;
+mod effect_editor;
+mod menu_bar;
+mod shortcuts;
+mod studio;
+mod synth_editor;
+mod transport;
+use studio::Studio;
+mod project_format;
+use project_format::{ProjectFile, ProjectPattern};
 mod channel_rack;
 mod devices;
+mod history;
 mod midi_session;
 mod mixer;
 mod note_history;
@@ -10,8 +21,10 @@ mod project;
 mod routing;
 mod samples;
 mod settings;
+mod storage;
 mod workspace;
-use routing::{RoutingEdit, group_batch, restore_sends};
+use history::Edit;
+use routing::{group_batch, restore_sends};
 mod clip_editor;
 mod media;
 mod mixer_widgets;
@@ -46,6 +59,7 @@ use std::sync::{
 };
 
 struct Meter {
+    beat: AtomicU32,
     deadline_overruns: AtomicU32,
     driver_errors: AtomicU32,
     peak_load: AtomicU32,
@@ -60,6 +74,7 @@ struct Meter {
 impl Default for Meter {
     fn default() -> Self {
         Self {
+            beat: AtomicU32::new(0),
             deadline_overruns: AtomicU32::new(0),
             driver_errors: AtomicU32::new(0),
             peak_load: AtomicU32::new(0),
@@ -86,7 +101,7 @@ enum Command {
     Direct(usize, bool),
     Route(usize, usize),
     MixerBatch([Option<MixerStrip>; 33]),
-    Mixer(usize, MixerStrip),
+
     Store(usize, Box<Pattern>),
     SelectPattern(usize),
     Arrangement([Option<Clip>; 128]),
@@ -185,6 +200,8 @@ fn main() -> eframe::Result {
     }
     result
 }
+// Ownership is moved here solely to defer destruction to the UI thread.
+#[allow(dead_code)]
 enum Retired {
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),
     Pattern(Box<Pattern>),
@@ -237,345 +254,6 @@ struct Workspace {
     mixer: bool,
     synth: bool,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
-struct ProjectPattern {
-    steps: usize,
-    triggers: Vec<Vec<bool>>,
-    notes: Vec<Vec<PianoNote>>,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-struct ProjectFile {
-    #[serde(default)]
-    audio: Vec<media::Region>,
-    #[serde(default)]
-    pre_masks: Vec<u32>,
-    #[serde(default)]
-    solo_safe: Vec<bool>,
-    #[serde(default)]
-    bus_groups: Vec<u8>,
-    #[serde(default)]
-    bus_names: Vec<String>,
-    #[serde(default)]
-    bus_colors: Vec<[u8; 3]>,
-    #[serde(default)]
-    sends: Vec<[f32; 32]>,
-    #[serde(default)]
-    direct: Vec<bool>,
-    #[serde(default)]
-    tempo_map: Vec<tempo_map::TempoPoint>,
-    #[serde(default)]
-    drums: Vec<Option<usize>>,
-    #[serde(default)]
-    pitch: Vec<f32>,
-    #[serde(default)]
-    muted: Vec<bool>,
-    #[serde(default)]
-    solo: Vec<bool>,
-    format_version: u32,
-    bpm: f64,
-    patterns: Vec<ProjectPattern>,
-    pattern_names: Vec<String>,
-    clips: Vec<Clip>,
-    names: Vec<String>,
-    active: Vec<bool>,
-    gain: Vec<f32>,
-    pan: Vec<f32>,
-    routing: Vec<usize>,
-    mixer: Vec<MixerStrip>,
-    effects: Vec<Vec<Fx>>,
-    synths: Vec<Option<Synth>>,
-    sampler: Vec<SamplerSettings>,
-    sample_paths: Vec<Option<std::path::PathBuf>>,
-}
-struct Studio {
-    media: media::Media,
-    pre_masks: [u32; 32],
-    solo_safe: [bool; 32],
-    bus_groups: [u8; 32],
-    routing_undo: Vec<RoutingEdit>,
-    routing_redo: Vec<RoutingEdit>,
-    bus_names: [String; 32],
-    bus_colors: [[u8; 3]; 32],
-    sends: [[f32; 32]; 32],
-    direct: [bool; 32],
-    shortcuts: [usize; 4],
-    audio_preferences: AudioPreferences,
-    language_chosen: bool,
-    reduced_motion: bool,
-    russian: bool,
-    settings_open: bool,
-    settings_tab: usize,
-    mixer_selected: usize,
-    theme: usize,
-    tempo_map: Vec<tempo_map::TempoPoint>,
-    ghost_notes: bool,
-    scale_mode: usize,
-    scale_root: usize,
-    quant_grid: usize,
-    midi_latency_ms: f32,
-    midi_clock_follow: bool,
-    midi_clock_last: Option<u64>,
-    midi_clock_interval: f64,
-    midi_clock_count: u32,
-    midi_sustain: [bool; 16],
-    midi_deferred: Vec<(u8, usize, u8)>,
-    midi_route: [usize; 16],
-    midi_fixed_route: bool,
-    midi_connection: Option<midir::MidiInputConnection<()>>,
-    midi_rx: Option<std::sync::mpsc::Receiver<(u64, [u8; 3])>>,
-    midi_filter: usize,
-    midi_record: bool,
-    midi_held: std::collections::HashMap<(u8, u8), (usize, usize, f32, u64)>,
-    resources: sysinfo::System,
-    resource_at: std::time::Instant,
-    cpu_percent: f32,
-    ram_bytes: u64,
-    browser_cache: BrowserCache,
-    mixer_docked: bool,
-    piano_docked: bool,
-    workspace_tab: usize,
-    rack_docked: bool,
-    rack_compact: bool,
-    piano_offset: usize,
-    piano_max: bool,
-    rack_pin: bool,
-    mixer_pin: bool,
-    saved_snapshot: Option<Vec<u8>>,
-    last_backup: std::time::Instant,
-    drums: [Option<usize>; 32],
-    project_path: Option<std::path::PathBuf>,
-    sample_paths: [Option<std::path::PathBuf>; 32],
-    undo: Vec<(usize, usize, Vec<PianoNote>)>,
-    redo: Vec<(usize, usize, Vec<PianoNote>)>,
-    clipboard: Vec<PianoNote>,
-    rack_open: bool,
-    synth_open: bool,
-    low_performance: bool,
-    browser_tab: usize,
-    piano_zoom: f32,
-    piano_tool: usize,
-    synths: [Option<Synth>; 32],
-    effects: [[Fx; 10]; 33],
-    fx_editor: Option<(usize, usize)>,
-    mixer_open: bool,
-    mixer: [MixerStrip; 33],
-    routing: [usize; 32],
-    playlist: bool,
-    song: bool,
-    bank: Vec<Pattern>,
-    pattern_names: Vec<String>,
-    pattern_id: usize,
-    clips: Vec<Clip>,
-    timeline_zoom: f32,
-    playlist_snap: usize,
-    clip_drag: Option<(usize, Clip)>,
-    group_drag: Option<(usize, Vec<PianoNote>, Vec<usize>)>,
-    multi: Vec<usize>,
-    multi_channel: usize,
-    selection_origin: Option<egui::Pos2>,
-    note_selected: Option<(usize, usize)>,
-    note_drag: Option<(usize, usize, PianoNote, bool)>,
-    piano_open: bool,
-    notes: [Vec<PianoNote>; 32],
-    note_length: usize,
-    note_velocity: f32,
-    settings: [SamplerSettings; 32],
-    waves: [Vec<f32>; 32],
-    info: [(usize, u32); 32],
-    pitch: [f32; 32],
-    search: String,
-    folder: Option<std::path::PathBuf>,
-    files: Vec<std::path::PathBuf>,
-    selected: usize,
-    browser: bool,
-    zoom: f32,
-    meter: Arc<Meter>,
-    tx: Producer<Command>,
-    retired: Consumer<Retired>,
-    _stream: Option<cpal::Stream>,
-    pattern: [[bool; 64]; 32],
-    active: [bool; 32],
-    muted: [bool; 32],
-    solo: [bool; 32],
-    steps: usize,
-    gain: [f32; 32],
-    pan: [f32; 32],
-    bpm: f64,
-    looping: bool,
-    names: [String; 32],
-    status: String,
-}
-impl Studio {
-    fn new(audio_preferences: AudioPreferences) -> Self {
-        let meter = Arc::new(Meter::default());
-        let (tx, retired, stream, status, audio_preferences) =
-            match open_audio(&audio_preferences, meter.clone()) {
-                Ok((tx, retired, stream)) => (
-                    tx,
-                    retired,
-                    Some(stream),
-                    "Audio ready".into(),
-                    audio_preferences,
-                ),
-                Err(error) => {
-                    let fallback = AudioPreferences::default();
-                    match open_audio(&fallback, meter.clone()) {
-                        Ok((tx, retired, stream)) => (
-                            tx,
-                            retired,
-                            Some(stream),
-                            format!("Audio fallback: {error}"),
-                            fallback,
-                        ),
-                        Err(second) => {
-                            let (tx, _) = RingBuffer::new(256);
-                            let (_, retired) = RingBuffer::new(256);
-                            (
-                                tx,
-                                retired,
-                                None,
-                                format!("Audio unavailable: {second}"),
-                                fallback,
-                            )
-                        }
-                    }
-                }
-            };
-        let mut pattern = [[false; 64]; 32];
-        for i in [0, 4, 8, 12] {
-            pattern[0][i] = true;
-        }
-        Self {
-            media: media::Media::default(),
-            pre_masks: [0; 32],
-            solo_safe: [false; 32],
-            bus_groups: [0; 32],
-            routing_undo: Vec::new(),
-            routing_redo: Vec::new(),
-            bus_names: std::array::from_fn(|i| format!("Insert {}", i + 1)),
-            bus_colors: [[100, 145, 110]; 32],
-            sends: [[0.0; 32]; 32],
-            direct: [true; 32],
-            shortcuts: default_shortcuts(),
-            audio_preferences,
-            language_chosen: false,
-            reduced_motion: false,
-            russian: false,
-            settings_open: false,
-            settings_tab: 2,
-            mixer_selected: 32,
-            theme: 0,
-            tempo_map: Vec::new(),
-            ghost_notes: false,
-            scale_mode: 0,
-            scale_root: 0,
-            quant_grid: 4,
-            midi_latency_ms: 0.0,
-            midi_clock_follow: false,
-            midi_clock_last: None,
-            midi_clock_interval: 0.0,
-            midi_clock_count: 0,
-            midi_sustain: [false; 16],
-            midi_deferred: Vec::new(),
-            midi_route: std::array::from_fn(|i| i),
-            midi_fixed_route: false,
-            midi_connection: None,
-            midi_rx: None,
-            midi_filter: 0,
-            midi_record: false,
-            midi_held: std::collections::HashMap::new(),
-            resources: sysinfo::System::new(),
-            resource_at: std::time::Instant::now(),
-            cpu_percent: 0.0,
-            ram_bytes: 0,
-            browser_cache: BrowserCache::new(),
-            mixer_docked: false,
-            piano_docked: false,
-            workspace_tab: 0,
-            rack_docked: false,
-            rack_compact: false,
-            piano_offset: 0,
-            piano_max: false,
-            rack_pin: false,
-            mixer_pin: false,
-            saved_snapshot: None,
-            last_backup: std::time::Instant::now(),
-            drums: [None; 32],
-            project_path: None,
-            sample_paths: std::array::from_fn(|_| None),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            clipboard: Vec::new(),
-            rack_open: false,
-            synth_open: false,
-            low_performance: false,
-            browser_tab: 0,
-            piano_zoom: 1.0,
-            piano_tool: 0,
-            synths: [None; 32],
-            effects: [[Fx::default(); 10]; 33],
-            fx_editor: None,
-            mixer_open: false,
-            mixer: [MixerStrip::default(); 33],
-            routing: std::array::from_fn(|i| i),
-            playlist: true,
-            song: false,
-            bank: vec![Pattern::default()],
-            pattern_names: vec!["Pattern 01".into()],
-            pattern_id: 0,
-            clips: Vec::new(),
-            timeline_zoom: 12.0,
-            playlist_snap: 4,
-            clip_drag: None,
-            group_drag: None,
-            multi: Vec::new(),
-            multi_channel: 0,
-            selection_origin: None,
-            note_selected: None,
-            note_drag: None,
-            piano_open: false,
-            notes: std::array::from_fn(|_| Vec::new()),
-            note_length: 1,
-            note_velocity: 0.8,
-            settings: [SamplerSettings::default(); 32],
-            info: [(0, 0); 32],
-            pitch: [0.0; 32],
-            search: String::new(),
-            waves: std::array::from_fn(|_| Vec::new()),
-            folder: None,
-            files: Vec::new(),
-            selected: 0,
-            browser: true,
-            zoom: 1.0,
-            meter,
-            tx,
-            retired,
-            _stream: stream,
-            pattern,
-            active: std::array::from_fn(|i| i < 4),
-            muted: [false; 32],
-            solo: [false; 32],
-            steps: 16,
-            gain: [0.15; 32],
-            pan: [0.0; 32],
-            bpm: 120.0,
-            looping: true,
-            names: std::array::from_fn(|i| format!("Channel {}", i + 1)),
-            status,
-        }
-    }
-    fn send(&mut self, cmd: Command) -> bool {
-        if self._stream.is_none() {
-            return false;
-        }
-        if self.tx.push(cmd).is_err() {
-            self.status = "Audio command queue full; retry".into();
-            false
-        } else {
-            true
-        }
-    }
-}
 fn knob(ui: &mut egui::Ui, value: &mut f32, min: f32, max: f32, label: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 52.0), egui::Sense::drag());
     let old = *value;
@@ -588,7 +266,7 @@ fn knob(ui: &mut egui::Ui, value: &mut f32, min: f32, max: f32, label: &str) -> 
     painter.circle_filled(center, 14.0, egui::Color32::from_gray(65));
     painter.line_segment(
         [center, center + egui::vec2(angle.cos(), angle.sin()) * 11.0],
-        egui::Stroke::new(2.0, egui::Color32::from_rgb(90, 190, 160)),
+        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(90, 190, 160)),
     );
     painter.text(
         rect.center_bottom(),
@@ -698,7 +376,7 @@ fn routing_cable(ui: &mut egui::Ui) {
     let y = r.center().y;
     p.line_segment(
         [egui::pos2(r.left(), y), egui::pos2(r.right() - 5.0, y)],
-        egui::Stroke::new(2.0, c),
+        egui::Stroke::new(2.0_f32, c),
     );
     p.add(egui::Shape::convex_polygon(
         vec![

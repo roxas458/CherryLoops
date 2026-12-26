@@ -68,16 +68,7 @@ impl Studio {
         if path.extension().is_none() {
             path.set_extension("flrust");
         }
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            let bytes = serde_json::to_vec_pretty(&self.project_data())?;
-            let temp = path.with_extension("flrust.tmp");
-            std::fs::write(&temp, bytes)?;
-            if path.exists() {
-                std::fs::copy(&path, path.with_extension("flrust.bak"))?;
-            }
-            std::fs::rename(&temp, &path)?;
-            Ok(())
-        })();
+        let result = storage::write(&path, self.project_data(), true);
         match result {
             Ok(()) => {
                 self.status = format!("Saved {}", path.display());
@@ -88,12 +79,7 @@ impl Studio {
         }
     }
     pub(super) fn recover(&mut self, path: &std::path::Path) {
-        let result = (|| -> Result<ProjectFile, Box<dyn std::error::Error>> {
-            if std::fs::metadata(path)?.len() > 32 * 1024 * 1024 {
-                return Err("Recovery file too large".into());
-            }
-            Ok(serde_json::from_slice(&std::fs::read(path)?)?)
-        })();
+        let result = storage::read(path);
         match result {
             Ok(p) => match self.restore_project(p, path) {
                 Ok(()) => {
@@ -122,40 +108,7 @@ impl Studio {
         if !self.confirm_replace() {
             return;
         }
-        let p = ProjectFile {
-            audio: vec![],
-            pre_masks: Vec::new(),
-            solo_safe: Vec::new(),
-            bus_groups: Vec::new(),
-            bus_names: Vec::new(),
-            bus_colors: Vec::new(),
-            sends: Vec::new(),
-            direct: Vec::new(),
-            tempo_map: Vec::new(),
-            format_version: 1,
-            drums: vec![None; 32],
-            pitch: vec![0.0; 32],
-            muted: vec![false; 32],
-            solo: vec![false; 32],
-            bpm: 120.0,
-            patterns: vec![ProjectPattern {
-                steps: 16,
-                triggers: vec![vec![false; 64]; 32],
-                notes: vec![Vec::new(); 32],
-            }],
-            pattern_names: vec!["Pattern 01".into()],
-            clips: Vec::new(),
-            names: (1..=32).map(|i| format!("Channel {i}")).collect(),
-            active: (0..32).map(|i| i < 4).collect(),
-            gain: vec![0.15; 32],
-            pan: vec![0.0; 32],
-            routing: (0..32).collect(),
-            mixer: vec![MixerStrip::default(); 33],
-            effects: vec![vec![Fx::default(); 10]; 33],
-            synths: vec![None; 32],
-            sampler: vec![SamplerSettings::default(); 32],
-            sample_paths: vec![None; 32],
-        };
+        let p = ProjectFile::empty();
         match self.restore_project(p, std::path::Path::new("Untitled.flrust")) {
             Ok(()) => {
                 self.project_path = None;
@@ -175,12 +128,7 @@ impl Studio {
         else {
             return;
         };
-        let result = (|| -> Result<ProjectFile, Box<dyn std::error::Error>> {
-            if std::fs::metadata(&path)?.len() > 32 * 1024 * 1024 {
-                return Err("Project too large".into());
-            }
-            Ok(serde_json::from_slice(&std::fs::read(&path)?)?)
-        })();
+        let result = storage::read(&path);
         match result {
             Ok(p) => match self.restore_project(p, &path) {
                 Ok(()) => {
@@ -269,6 +217,14 @@ impl Studio {
         if !engine.set_tempo_map(p.tempo_map.iter().map(|t| (t.step, t.bpm)).collect()) {
             return Err("Invalid tempo map".into());
         }
+        for file in p.sample_paths.iter_mut().flatten() {
+            if file.is_relative() {
+                *file = path
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."))
+                    .join(&*file);
+            }
+        }
         let mut waves = std::array::from_fn(|_| Vec::new());
         let mut info = [(0, 0); 32];
         let mut missing = 0;
@@ -295,14 +251,7 @@ impl Studio {
                     info[ch] = (s.frames.len(), s.rate);
                     engine.set_sample(ch, s);
                 } else if let Some(file) = &p.sample_paths[ch] {
-                    let resolved = if file.is_absolute() {
-                        file.clone()
-                    } else {
-                        path.parent()
-                            .unwrap_or(std::path::Path::new("."))
-                            .join(file)
-                    };
-                    match Sample::load(&resolved) {
+                    match Sample::load(file) {
                         Ok(s) => {
                             waves[ch] = waveform(&s);
                             info[ch] = (s.frames.len(), s.rate);
@@ -355,6 +304,7 @@ impl Studio {
         self.media = media::Media::restore(p.audio, path);
         self.tempo_map = p.tempo_map;
         self.bpm = p.bpm;
+        self.refresh_timeline();
         self.bank = bank;
         self.pattern_names = p.pattern_names;
         self.pattern_id = 0;
@@ -370,8 +320,8 @@ impl Studio {
         self.pre_masks =
             std::array::from_fn(|i| p.pre_masks.get(i).copied().unwrap_or(0) & !(1u32 << i));
         self.solo_safe = std::array::from_fn(|i| p.solo_safe.get(i).copied().unwrap_or(false));
-        self.routing_undo.clear();
-        self.routing_redo.clear();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
         self.bus_groups = std::array::from_fn(|i| p.bus_groups.get(i).copied().unwrap_or(0).min(8));
         self.bus_names = std::array::from_fn(|i| {
             p.bus_names
@@ -400,8 +350,7 @@ impl Studio {
         self.song = !self.media.items.is_empty();
         self.looping = true;
         self.selected = self.active.iter().position(|v| *v).unwrap_or(0);
-        self.undo.clear();
-        self.redo.clear();
+
         self.multi.clear();
         self.note_selected = None;
         self.note_drag = None;
