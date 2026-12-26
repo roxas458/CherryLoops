@@ -2,7 +2,7 @@ name: FL Rust Studio native build
 on:
   workflow_dispatch:
   push:
-    branches: [feature/0.5.0-professional-ui]
+    branches: [main]
     paths: ['.github/workflows/build.yml']
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,11 +20,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
-      - run: cargo test --workspace
-      - run: cargo build --workspace --release
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --workspace --release
       - uses: actions/upload-artifact@v4
         with:
           name: fl-rust-studio-${{ matrix.os }}
           path: |
             target/release/FLRust
             target/release/FLRust.exe
+          if-no-files-found: error
