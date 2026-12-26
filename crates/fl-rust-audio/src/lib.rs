@@ -1,3 +1,4 @@
+pub mod latency;
 pub mod automation;
 pub mod stretch;
 pub mod recording;

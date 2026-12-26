@@ -24,10 +24,12 @@ impl crate::Engine {
   std::mem::replace(&mut self.automation,lanes)
  }
  pub(super) fn automated_strip(&self,bus:usize)->crate::MixerStrip{
-  let mut s=self.mixer[bus];
-  if self.song&&self.playing {
-   for l in &self.automation {
-    if l.bus==bus {if let Some(v)=l.value(self.automation_beat){match l.target{Target::Gain=>s.gain=v,Target::Pan=>s.pan=v}}}
+  Self::strip_at(self.mixer[bus],bus,&self.automation,if self.song&&self.playing {Some(self.automation_beat)}else{None})
+ }
+ pub(super) fn strip_at(mut s:crate::MixerStrip,bus:usize,lanes:&[Lane],beat:Option<f64>)->crate::MixerStrip{
+  if let Some(beat)=beat {
+   for l in lanes {
+    if l.bus==bus {if let Some(v)=l.value(beat){match l.target{Target::Gain=>s.gain=v,Target::Pan=>s.pan=v}}}
    }
   }
   s

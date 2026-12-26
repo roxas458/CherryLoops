@@ -115,6 +115,7 @@ impl Engine {
     pub(super) fn mix_blocks(&mut self, mut out: &mut [Frame]) {
         while !out.is_empty() {
             let mut n = 0;
+            let mut beats=[None;BLOCK];
             for _ in 0..out.len().min(BLOCK) {
                 let Some(input) = self.generate_buses() else {
                     break;
@@ -122,10 +123,11 @@ impl Engine {
                 for (bus, frame) in self.buses.iter_mut().zip(input) {
                     bus.post[n] = frame;
                 }
+                beats[n]=if self.song&&self.playing{Some(self.automation_beat)}else{None};
                 n += 1;
             }
             if n > 0 {
-                self.process_block(&mut out[..n]);
+                self.process_block(&mut out[..n],&beats[..n]);
                 out = &mut out[n..];
             }
             if n == 0 {
@@ -134,7 +136,7 @@ impl Engine {
             }
         }
     }
-    fn process_block(&mut self, out: &mut [Frame]) {
+    fn process_block(&mut self, out: &mut [Frame], beats:&[Option<f64>]) {
         let n = out.len();
         let cfg = self.config();
         let solo = self.mixer[..32].iter().any(|s| s.solo);
@@ -189,12 +191,13 @@ impl Engine {
             }
             let mixer = &self.mixer;
             let eq = &self.eq_gain;
+            let lanes=&self.automation;
             let run = |(i, b): (usize, &mut Bus)| {
                 if mask & (1 << i) == 0 {
                     return;
                 }
                 for k in 0..n {
-                    let (pre, post) = b.process(b.post[k], mixer[i], eq[i], cfg);
+                    let (pre, post) = b.process(b.post[k], Engine::strip_at(mixer[i],i,lanes,beats[k]), eq[i], cfg);
                     b.post[k] = post;
                     b.pre[k] = pre;
                 }
@@ -220,8 +223,9 @@ impl Engine {
                 );
             }
         }
-        for f in out {
-            *f = self.process_bus(32, *f).map(|x| x.clamp(-1., 1.));
+        for (k,f) in out.iter_mut().enumerate() {
+            let strip=Engine::strip_at(self.mixer[32],32,&self.automation,beats[k]);
+            *f=self.buses[32].process(*f,strip,self.eq_gain[32],cfg).1.map(|x|x.clamp(-1.,1.));
         }
     }
 }
