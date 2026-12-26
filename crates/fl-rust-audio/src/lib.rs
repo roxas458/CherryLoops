@@ -332,3 +332,6 @@ fn dsp_levels(masks: &[u32; 32], order: &[usize; 32]) -> ([u32; 32], usize) {
     }
     (levels, count)
 }
+
+pub mod session;
+pub mod plugin_host;
