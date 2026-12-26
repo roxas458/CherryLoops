@@ -134,6 +134,43 @@ fn register(reader: Reader) -> std::io::Result<()> {
         .send(reader)
         .map_err(|_| std::io::Error::other("Audio pager unavailable"))
 }
+// Versioned waveform cache. PCM remains temporary; stale metadata is ignored.
+fn waveform_key(path: &Path) -> Option<std::path::PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let path = path.canonicalize().ok()?;
+    let meta = path.metadata().ok()?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hash);
+    meta.len().hash(&mut hash);
+    meta.modified().ok()?.hash(&mut hash);
+    let root = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_CACHE_HOME")).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("FLRust-waveforms-v1");
+    std::fs::create_dir_all(&root).ok()?;
+    Some(root.join(format!("{:016x}.bin", hash.finish())))
+}
+fn read_waveform(path: &Path) -> Option<(usize, Vec<f32>)> {
+    let mut file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if !(12..=131084).contains(&size) || (size-8)%4!=0 {return None;}
+    let mut header=[0;8];file.read_exact(&mut header).ok()?;
+    let stride=u64::from_le_bytes(header) as usize;
+    if stride<128 || !stride.is_power_of_two(){return None;}
+    let mut peaks=Vec::with_capacity((size as usize-8)/4);
+    for _ in 0..(size-8)/4 {
+        let mut b=[0;4];file.read_exact(&mut b).ok()?;
+        let v=f32::from_le_bytes(b);
+        if !v.is_finite() || v<0. {return None;}
+        peaks.push(v);
+    }
+    Some((stride,peaks))
+}
+fn save_waveform(path:&Path,stride:usize,peaks:&[f32])->std::io::Result<()>{
+    let mut tmp=tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(&(stride as u64).to_le_bytes())?;
+    for p in peaks{tmp.write_all(&p.to_le_bytes())?;}
+    tmp.persist(path).map_err(|e|e.error)?;
+    Ok(())
+}
+
 pub struct Source {
     cache: Arc<Cache>,
     rate: u32,
@@ -153,6 +190,8 @@ impl Source {
         let mut len = 0usize;
         let mut peaks = Vec::<f32>::new();
         let mut stride = 128;
+        let key=waveform_key(path);
+        let cached=key.as_deref().and_then(read_waveform);
         let rate = crate::sampler::decode(path, |packet, rate| {
             if !keep() {
                 return Err("Import cancelled".into());
@@ -161,6 +200,7 @@ impl Source {
                 return Err("Audio exceeds six hours".into());
             }
             for &[l, r] in packet {
+                if cached.is_none() {
                 if len % stride == 0 {
                     if peaks.len() == 32768 {
                         for i in 0..16384 {
@@ -173,6 +213,7 @@ impl Source {
                 }
                 let peak = peaks.last_mut().unwrap();
                 *peak = peak.max(l.abs()).max(r.abs());
+                }
                 writer.write_all(&l.to_le_bytes())?;
                 writer.write_all(&r.to_le_bytes())?;
                 len += 1;
@@ -181,6 +222,15 @@ impl Source {
         })?;
         if len == 0 {
             return Err("Empty audio".into());
+        }
+        if let Some((cached_stride,cached_peaks))=cached {
+            if cached_peaks.len()!=len.div_ceil(cached_stride){
+                if let Some(p)=key.as_ref(){let _=std::fs::remove_file(p);}
+                return Err("Invalid waveform cache; retry import".into());
+            }
+            stride=cached_stride;peaks=cached_peaks;
+        }else if let Some(p)=key.as_ref(){
+            let _=save_waveform(p,stride,&peaks);
         }
         let mut file = writer.into_inner()?;
         let pages = len.div_ceil(PAGE);
@@ -255,4 +305,10 @@ impl Source {
 pub struct StreamClip {
     pub clip: AudioClip,
     pub source: Arc<Source>,
+}
+
+#[cfg(test)]
+mod waveform_cache_tests {
+ use super::*;
+ #[test] fn roundtrip_and_invalid(){let d=tempfile::tempdir().unwrap();let p=d.path().join("peaks");save_waveform(&p,128,&[0.1,0.5]).unwrap();assert_eq!(read_waveform(&p),Some((128,vec![0.1,0.5])));std::fs::write(&p,[0;12]).unwrap();assert!(read_waveform(&p).is_none());}
 }
