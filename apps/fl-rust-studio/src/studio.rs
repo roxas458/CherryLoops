@@ -303,7 +303,7 @@ impl Studio {
             // Allow offline project edits. Applying a device reconstructs the engine from this model.
             return !matches!(
                 cmd,
-                Command::Play
+                Command::SessionLaunch(..) | Command::SessionMode(_) | Command::Play
                     | Command::Preview(_)
                     | Command::BrowserPreview(_)
                     | Command::Audition(..)

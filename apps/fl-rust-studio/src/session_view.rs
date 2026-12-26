@@ -15,14 +15,21 @@ impl Studio{
   if self.session_open{
    let mut open=self.session_open;
    egui::Window::new("Session View").open(&mut open).show(ctx,|ui|{
-    ui.label("Assign patterns with right click. Playback integration pending.");
+    use fl_rust_audio::session::Launch;
+    if ui.button("Enter Session mode").clicked(){if self.send(Command::SessionMode(true)){self.song=false;}}
+    if ui.button("Return to Arrangement").clicked(){if self.send(Command::Song(true)){self.song=true;}}
+    if ui.button("Stop all").clicked(){self.send(Command::Stop);}
+    ui.label("Right click to assign. Click to launch at next bar in Session mode.");
+    let mut launch=None;
     egui::Grid::new("session_matrix").show(ui,|ui|{
      for t in 0..8{ui.label(format!("Track {}",t+1));}ui.end_row();
      for scene in 0..8{
+      if ui.button(format!("Scene {}",scene+1)).clicked(){launch=Some(self.session_slots[scene].map(|p|Some(p.map_or(Launch::Stop,Launch::Pattern))));}
       for track in 0..8{
        let slot=&mut self.session_slots[scene][track];
        let name=slot.and_then(|i|self.pattern_names.get(i)).map(String::as_str).unwrap_or("Empty");
        let response=ui.add_sized([100.,32.],egui::Button::new(name));
+       if response.clicked(){let mut actions=[None;8];actions[track]=Some(slot.map_or(Launch::Stop,Launch::Pattern));launch=Some(actions);}
        response.context_menu(|ui|{
         if ui.button("Clear").clicked(){*slot=None;ui.close_menu();}
         for (i,name) in self.pattern_names.iter().enumerate(){if ui.button(name).clicked(){*slot=Some(i);ui.close_menu();}}
@@ -30,6 +37,7 @@ impl Studio{
       }ui.end_row();
      }
     });
+    if let Some(a)=launch{if self.save_pattern(){self.send(Command::SessionLaunch(a,4.));}}
    });self.session_open=open;
   }
   let m=&mut self.plugin_manager;

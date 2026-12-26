@@ -37,7 +37,7 @@ impl Engine {
         self.steps = p.steps;
         self.pattern = p.triggers;
         self.notes = p.notes;
-        if !self.song {
+        if !self.song && !self.session_mode {
             self.beat = 0.0;
             self.last_step = None;
             self.poly = [None; 64];
@@ -90,6 +90,7 @@ impl Engine {
     }
     pub fn set_song(&mut self, song: bool) {
         self.stop();
+        self.session_mode=false;
         self.song = song;
         self.last_song_step = None;
     }
@@ -113,6 +114,7 @@ impl Engine {
         self.playing = true;
     }
     pub fn stop(&mut self) {
+        self.session.reset();
         self.bpm = self.base_bpm;
         self.last_song_step = None;
         self.poly = [None; 64];
@@ -134,4 +136,33 @@ impl Engine {
     pub fn beat(&self) -> f64 {
         self.beat
     }
+}
+
+impl Engine {
+ pub fn set_session_mode(&mut self,on:bool){self.stop();self.session_mode=on;if on{self.song=false;}}
+ pub fn launch_scene(&mut self,actions:[Option<session::Launch>;8],quantum:f64){
+  if !self.session_mode{return;}
+  for (i,a) in actions.into_iter().enumerate(){if let Some(a)=a{self.session.queue(i,a,self.beat,quantum);}}
+  self.play();
+ }
+ pub(super) fn render_session_step(&mut self){
+  let absolute=(self.beat*4.).floor() as usize;
+  let changes=self.session.advance(self.beat);
+  for (i,c) in changes.iter().enumerate(){if c.is_some(){self.session_start[i]=absolute;}}
+  if self.last_step==Some(absolute)&&changes.iter().all(Option::is_none){return;}
+  for track in 0..8{
+   if self.last_step==Some(absolute)&&changes[track].is_none(){continue;}
+   let Some(id)=self.session.active(track) else{continue;};
+   let local=(absolute-self.session_start[track])%self.patterns[id].steps;
+   for ch in 0..32{
+    if !self.active[ch]{continue;}
+    if self.patterns[id].triggers[ch][local]{
+     if self.synths[ch].is_some(){self.note_on(ch,60,0.8,15./self.bpm);}
+     else{let v=&mut self.voices[ch];v.phase=0.;v.envelope=1.;v.position=Some(0.);v.age=0.;v.smooth_gain=v.gain;}
+    }
+    for n in self.patterns[id].notes[ch]{if let Some(n)=n{if n.step==local{self.note_on(ch,n.key,n.velocity,n.length.min(self.patterns[id].steps-local) as f64*15./self.bpm);}}}
+   }
+  }
+  self.last_step=Some(absolute);
+ }
 }

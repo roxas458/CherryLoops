@@ -9,12 +9,13 @@ impl Engine {
         if self.pdc.is_some(){for f in output{*f=self.next_frame();}}else{self.mix_blocks(output);}
     }
     pub(super) fn generate_buses(&mut self) -> Option<[[f32; 2]; 32]> {
-        if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 {
+        if self.playing && !self.session_mode && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 {
             self.stop();
             return None;
         }
         let step = (self.beat * 4.0).floor() as usize % self.steps;
-        if self.playing && !self.song && self.last_step != Some(step) {
+        if self.playing && self.session_mode {self.render_session_step();}
+        if self.playing && !self.session_mode && !self.song && self.last_step != Some(step) {
             for (i, voice) in self.voices.iter_mut().enumerate() {
                 if self.active[i] && self.pattern[i][step] && self.synths[i].is_none() {
                     voice.phase = 0.0;

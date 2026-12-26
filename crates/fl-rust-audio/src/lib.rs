@@ -141,6 +141,9 @@ impl Default for MixerStrip {
     }
 }
 pub struct Engine {
+    session_mode:bool,
+    session:session::Session,
+    session_start:[usize;32],
     pdc: Option<latency::Runtime>,
     automation: Vec<automation::Lane>,
     automation_beat:f64,
@@ -213,6 +216,9 @@ impl Engine {
         Self {
             pdc:None,
             automation:vec![],
+            session_mode:false,
+            session:session::Session::default(),
+            session_start:[0;32],
             automation_beat:0.,
             monitor: None,
             synths: [None; 32],

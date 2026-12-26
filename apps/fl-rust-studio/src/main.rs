@@ -94,6 +94,8 @@ impl Default for Meter {
     }
 }
 enum Command {
+    SessionMode(bool),
+    SessionLaunch([Option<fl_rust_audio::session::Launch>;8],f64),
     Automation(Vec<fl_rust_audio::automation::Lane>),
     Monitor(Consumer<[f32;2]>,usize),
     Streams(Vec<fl_rust_audio::streaming::StreamClip>),
