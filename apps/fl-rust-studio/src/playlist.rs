@@ -21,6 +21,42 @@ impl Studio {
             }
         });
         self.audio_controls(ui);
+        // Separate timeline rows avoid intercepting pattern/audio clip gestures.
+        if !self.automation.is_empty(){
+            let mut lanes=self.automation.clone();
+            let mut changed=false;
+            egui::ScrollArea::both().id_salt("automation_timeline").max_height(240.).show(ui,|ui|{
+                let scale=self.timeline_zoom*4.;
+                for (i,lane) in lanes.iter_mut().enumerate(){
+                    if lane.points.is_empty(){continue;}
+                    ui.push_id(i,|ui|{
+                        ui.label(format!("{:?} / {}",lane.target,lane.bus+1));
+                        let (r,response)=ui.allocate_exact_size(egui::vec2(scale*1024.,48.),egui::Sense::click_and_drag());
+                        let (lo,hi)=match lane.target{
+                            fl_rust_audio::automation::Target::Gain=>(0.,2.),
+                            fl_rust_audio::automation::Target::Pan=>(-1.,1.),
+                            fl_rust_audio::automation::Target::SynthCutoff=>(20.,20000.),
+                            fl_rust_audio::automation::Target::SynthResonance=>(0.5,10.),
+                            _=>(0.,1.),
+                        };
+                        let pos=|p:&fl_rust_audio::automation::Point|egui::pos2(r.left()+p.beat as f32*scale,r.bottom()-r.height()*(p.value-lo)/(hi-lo));
+                        let painter=ui.painter();
+                        painter.rect_filled(r,2.,egui::Color32::from_gray(35));
+                        for pair in lane.points.windows(2){painter.line_segment([pos(&pair[0]),pos(&pair[1])],egui::Stroke::new(2.,egui::Color32::LIGHT_BLUE));}
+                        for p in &lane.points{painter.circle_filled(pos(p),4.,egui::Color32::LIGHT_BLUE);}
+                        if response.double_clicked(){if let Some(p)=response.interact_pointer_pos(){
+                            let beat=((p.x-r.left())/scale).clamp(0.,1024.) as f64;
+                            let value=(lo+(hi-lo)*(r.bottom()-p.y)/r.height()).clamp(lo,hi);
+                            let j=lane.points.partition_point(|p|p.beat<beat);
+                            if j<lane.points.len()&&(lane.points[j].beat-beat).abs()<0.001{lane.points[j].value=value;changed=true;}
+                            else if lane.points.len()<4096{lane.points.insert(j,fl_rust_audio::automation::Point{beat,value});changed=true;}
+                        }}
+                    });
+                }
+            });
+            if changed&&lanes.iter().all(fl_rust_audio::automation::Lane::valid)&&self.send(Command::Automation(lanes.clone())){self.automation=lanes;}
+        }
+
         ui.collapsing("Automation clips",|ui|{
             if ui.button("Edit automation").clicked(){self.automation_open=true;}
             let mut lanes=self.automation.clone();
