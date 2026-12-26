@@ -10,19 +10,22 @@ impl Studio {
    let bus=self.mixer_selected.min(32);
    ui.label(format!("Selected mixer channel: {}",if bus==32{"Master".into()}else{format!("Insert {}",bus+1)}));
    ui.horizontal(|ui|{
-    for (name,target) in [("Add gain",Target::Gain),("Add pan",Target::Pan)]{
+    let mut targets=vec![("Add gain".to_string(),Target::Gain),("Add pan".to_string(),Target::Pan)];
+    for slot in 0..10{if self.effects[bus][slot].kind!=fl_rust_audio::effects::Kind::Empty{targets.push((format!("FX {} wet",slot+1),Target::FxWet(slot)));targets.push((format!("FX {} amount",slot+1),Target::FxAmount(slot)));}}
+    ui.horizontal_wrapped(|ui|{for (name,target) in targets{
      if ui.add_enabled(!lanes.iter().any(|l|l.bus==bus&&l.target==target),egui::Button::new(name)).clicked(){
-      let value=match target{Target::Gain=>self.mixer[bus].gain,Target::Pan=>self.mixer[bus].pan};
+      let value=match target{Target::Gain=>self.mixer[bus].gain,Target::Pan=>self.mixer[bus].pan,Target::FxWet(s)=>self.effects[bus][s].wet,Target::FxAmount(s)=>self.effects[bus][s].amount};
       lanes.push(Lane{bus,target,points:vec![Point{beat:0.,value},Point{beat:4.,value}]});changed=true;
      }
     }
+    });
    });
    let mut remove=None;
    egui::ScrollArea::vertical().max_height(440.).show(ui,|ui|{
     for (i,l) in lanes.iter_mut().enumerate(){
      ui.push_id(i,|ui|{
       ui.horizontal(|ui|{ui.label(format!("Bus {} / {:?}",l.bus+1,l.target));if ui.button("Remove lane").clicked(){remove=Some(i);}});
-      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0};
+      let range=match l.target{Target::Gain=>0.0..=2.0,Target::Pan=>-1.0..=1.0,_=>0.0..=1.0};
       let mut delete=None;
       for j in 0..l.points.len(){
        let lo=if j==0{0.}else{l.points[j-1].beat+0.001};

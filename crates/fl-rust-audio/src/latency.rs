@@ -59,3 +59,8 @@ impl crate::Engine {
  pub fn prepare_pdc(&self,latency:[u32;32])->Option<Runtime>{Runtime::new(self.send_order,self.send_masks,self.direct,latency)}
  pub fn swap_pdc(&mut self,next:Option<Runtime>)->Option<Runtime>{std::mem::replace(&mut self.pdc,next)}
 }
+
+impl crate::Engine {
+ pub fn native_latency_samples(&self)->[u32;32]{std::array::from_fn(|i|self.buses[i].fx.iter().filter(|f|f.enabled).map(|f|f.latency_samples()).sum())}
+ pub fn prepare_native_pdc(&self)->Option<Runtime>{self.prepare_pdc(self.native_latency_samples())}
+}

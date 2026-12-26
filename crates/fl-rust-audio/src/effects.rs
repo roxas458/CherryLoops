@@ -308,3 +308,8 @@ mod memory_tests {
         assert_eq!(p.process([0.2; 2], Fx::default(), 48000.0), [0.2; 2]);
     }
 }
+
+impl Fx {
+ /// Native effects have no mandatory buffering latency. Echo/reverb taps are intentional musical delays, not PDC.
+ pub fn latency_samples(&self)->u32 {0}
+}

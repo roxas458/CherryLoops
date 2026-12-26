@@ -174,7 +174,7 @@ impl Engine {
     pub(super) fn process_bus_pair(&mut self, i: usize, frame: [f32; 2]) -> ([f32; 2], [f32; 2]) {
         let cfg = self.config();
         let strip=self.automated_strip(i);
-        self.buses[i].process(frame, strip, self.eq_gain[i], cfg)
+        self.buses[i].process(frame, strip, self.eq_gain[i], cfg,(&self.automation,i,if self.song&&self.playing{Some(self.automation_beat)}else{None}))
     }
     pub(super) fn process_bus(&mut self, i: usize, frame: [f32; 2]) -> [f32; 2] {
         self.process_bus_pair(i, frame).1

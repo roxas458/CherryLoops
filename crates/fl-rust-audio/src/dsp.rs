@@ -40,6 +40,7 @@ impl Bus {
         mut s: MixerStrip,
         eq: [f32; 3],
         cfg: Config,
+        automation: (&[automation::Lane],usize,Option<f64>),
     ) -> (Frame, Frame) {
         if cfg.smoothing {
             self.smooth_gain += (s.gain - self.smooth_gain) * cfg.smooth_coeff;
@@ -75,7 +76,8 @@ impl Bus {
             if self.fx[slot].kind == effects::Kind::Empty {
                 continue;
             }
-            frame = self.processors[slot].process(frame, self.fx[slot], cfg.rate);
+            let fx=automation::fx_at(self.fx[slot],automation.1,slot,automation.0,automation.2);
+            frame = self.processors[slot].process(frame, fx, cfg.rate);
         }
         let pre = if s.mute { [0.0; 2] } else { frame };
         frame[0] *= s.gain * (1.0 - s.pan.max(0.0));
@@ -197,7 +199,7 @@ impl Engine {
                     return;
                 }
                 for k in 0..n {
-                    let (pre, post) = b.process(b.post[k], Engine::strip_at(mixer[i],i,lanes,beats[k]), eq[i], cfg);
+                    let (pre, post) = b.process(b.post[k], Engine::strip_at(mixer[i],i,lanes,beats[k]), eq[i], cfg,(lanes,i,beats[k]));
                     b.post[k] = post;
                     b.pre[k] = pre;
                 }
@@ -225,7 +227,7 @@ impl Engine {
         }
         for (k,f) in out.iter_mut().enumerate() {
             let strip=Engine::strip_at(self.mixer[32],32,&self.automation,beats[k]);
-            *f=self.buses[32].process(*f,strip,self.eq_gain[32],cfg).1.map(|x|x.clamp(-1.,1.));
+            *f=self.buses[32].process(*f,strip,self.eq_gain[32],cfg,(&self.automation,32,beats[k])).1.map(|x|x.clamp(-1.,1.));
         }
     }
 }
