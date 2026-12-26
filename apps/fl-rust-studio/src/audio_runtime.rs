@@ -246,6 +246,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     meter.buses[i][k].store(p[k].to_bits(), Ordering::Relaxed);
                 }
             }
+            for i in 0..8{let (active,pending)=engine.session_status(i);let a=active.map_or(0,|p|p as u32+1);let q=match pending{None=>0,Some(fl_rust_audio::session::Launch::Stop)=>65,Some(fl_rust_audio::session::Launch::Pattern(p))=>p as u32+1};meter.session[i].store(a|(q<<8),Ordering::Relaxed);}
             meter.left.store(peak[0].to_bits(), Ordering::Relaxed);
             meter.right.store(peak[1].to_bits(), Ordering::Relaxed);
             meter

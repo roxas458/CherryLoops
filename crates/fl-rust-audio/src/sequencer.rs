@@ -140,6 +140,7 @@ impl Engine {
 
 impl Engine {
  pub fn set_session_mode(&mut self,on:bool){self.stop();self.session_mode=on;if on{self.song=false;}}
+ pub fn session_status(&self,track:usize)->(Option<usize>,Option<session::Launch>){if self.session_mode{(self.session.active(track),self.session.pending(track))}else{(None,None)}}
  pub fn launch_scene(&mut self,actions:[Option<session::Launch>;8],quantum:f64){
   if !self.session_mode{return;}
   for (i,a) in actions.into_iter().enumerate(){if let Some(a)=a{self.session.queue(i,a,self.beat,quantum);}}
@@ -147,6 +148,7 @@ impl Engine {
  }
  pub(super) fn render_session_step(&mut self){
   let absolute=(self.beat*4.).floor() as usize;
+  if self.last_step==Some(absolute)&&!self.session.has_pending(){return;}
   let changes=self.session.advance(self.beat);
   for (i,c) in changes.iter().enumerate(){if c.is_some(){self.session_start[i]=absolute;}}
   if self.last_step==Some(absolute)&&changes.iter().all(Option::is_none){return;}

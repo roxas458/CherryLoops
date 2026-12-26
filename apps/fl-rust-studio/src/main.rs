@@ -64,6 +64,7 @@ use std::sync::{
 };
 
 struct Meter {
+    session: [AtomicU32;8],
     beat: AtomicU32,
     deadline_overruns: AtomicU32,
     driver_errors: AtomicU32,
@@ -79,6 +80,7 @@ struct Meter {
 impl Default for Meter {
     fn default() -> Self {
         Self {
+            session:std::array::from_fn(|_|AtomicU32::new(0)),
             beat: AtomicU32::new(0),
             deadline_overruns: AtomicU32::new(0),
             driver_errors: AtomicU32::new(0),

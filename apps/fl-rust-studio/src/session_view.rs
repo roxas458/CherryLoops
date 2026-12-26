@@ -13,6 +13,7 @@ impl Studio{
    ui.toggle_value(&mut self.plugin_manager.open,"Plugin Manager");
   });});
   if self.session_open{
+   ctx.request_repaint_after(std::time::Duration::from_millis(50));
    let mut open=self.session_open;
    egui::Window::new("Session View").open(&mut open).show(ctx,|ui|{
     use fl_rust_audio::session::Launch;
@@ -22,13 +23,19 @@ impl Studio{
     ui.label("Right click to assign. Click to launch at next bar in Session mode.");
     let mut launch=None;
     egui::Grid::new("session_matrix").show(ui,|ui|{
-     for t in 0..8{ui.label(format!("Track {}",t+1));}ui.end_row();
+     ui.label("Scene");for t in 0..8{ui.label(format!("Track {}",t+1));}ui.end_row();
      for scene in 0..8{
       if ui.button(format!("Scene {}",scene+1)).clicked(){launch=Some(self.session_slots[scene].map(|p|Some(p.map_or(Launch::Stop,Launch::Pattern))));}
       for track in 0..8{
        let slot=&mut self.session_slots[scene][track];
        let name=slot.and_then(|i|self.pattern_names.get(i)).map(String::as_str).unwrap_or("Empty");
-       let response=ui.add_sized([100.,32.],egui::Button::new(name));
+       let state=self.meter.session[track].load(Ordering::Relaxed);
+       let active=slot.is_some_and(|p|p as u32+1==state&255);
+       let queued=slot.is_some_and(|p|p as u32+1==(state>>8));
+       let mut button=egui::Button::new(name);
+       if queued{button=button.fill(egui::Color32::from_rgb(125,94,35));}
+       else if active{button=button.fill(egui::Color32::from_rgb(35,110,75));}
+       let response=ui.add_sized([100.,32.],button);
        if response.clicked(){let mut actions=[None;8];actions[track]=Some(slot.map_or(Launch::Stop,Launch::Pattern));launch=Some(actions);}
        response.context_menu(|ui|{
         if ui.button("Clear").clicked(){*slot=None;ui.close_menu();}
