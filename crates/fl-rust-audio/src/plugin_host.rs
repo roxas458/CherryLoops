@@ -22,3 +22,6 @@ pub fn discover(roots:&[PathBuf])->Vec<Candidate>{
  out.sort_by(|a,b|a.path.cmp(&b.path));out.dedup_by(|a,b|a.path==b.path);out
 }
 #[test]fn formats(){assert_eq!(classify(Path::new("Synth.VST3")),Some(Format::Vst3));assert_eq!(classify(Path::new("Synth.clap")),Some(Format::Clap));assert_eq!(classify(Path::new("Synth.dll")),None);}
+
+#[cfg(windows)]
+pub mod clap;
