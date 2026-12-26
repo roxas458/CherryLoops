@@ -139,6 +139,7 @@ impl Default for MixerStrip {
     }
 }
 pub struct Engine {
+    monitor: Option<(usize, [f32;2])>,
     tempo_map: Vec<(usize, f64)>,
     base_bpm: f64,
     synths: [Option<synth::Synth>; 32],
@@ -205,6 +206,7 @@ impl Engine {
             pattern[0][step] = true;
         }
         Self {
+            monitor: None,
             synths: [None; 32],
             last_pitch: [0.0; 32],
             buses: (0..33).map(|_| dsp::Bus::new(sample_rate)).collect(),
@@ -269,6 +271,9 @@ impl Engine {
                 smooth_gain: 0.15,
             }),
         }
+    }
+    pub fn set_monitor_frame(&mut self, bus:usize, frame:[f32;2]) {
+        self.monitor=if bus<32 {Some((bus,frame.map(|x| if x.is_finite(){x.clamp(-1.,1.)}else{0.})))}else{None};
     }
     pub fn set_tempo_map(&mut self, points: Vec<(usize, f64)>) -> bool {
         if points.len() > 4096

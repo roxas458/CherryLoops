@@ -66,6 +66,7 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
     let channels = config.channels as usize;
     let rate = config.sample_rate.0 as f64;
     let mut smoothed = 0.0_f32;
+    let mut monitor: Option<(Consumer<[f32;2]>,usize)> = None;
     let mut preview: Option<preview::Frames> = None;
 
     let error_meter = meter.clone();
@@ -84,6 +85,9 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                     break;
                 };
                 match cmd {
+                    Command::Monitor(rx,bus)=>{
+                        if let Some((old,_))=monitor.replace((rx,bus)){let _=retired.push(Retired::Monitor(old));}
+                    }
                     Command::Streams(v) => {
                         let _ = retired.push(Retired::Streams(engine.swap_streams(v)));
                     }
@@ -196,7 +200,15 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
             let mut scratch = [[0.0_f32; 2]; 128];
             for block in data.chunks_mut(channels * 128) {
                 let count = block.len().div_ceil(channels);
-                engine.render_block(&mut scratch[..count]);
+                if let Some((rx,bus))=monitor.as_mut(){
+                    for f in &mut scratch[..count]{
+                        engine.set_monitor_frame(*bus,rx.pop().unwrap_or_default());
+                        *f=engine.next_frame();
+                    }
+                }else{engine.render_block(&mut scratch[..count]);}
+                if monitor.as_ref().is_some_and(|(rx,_)|rx.is_abandoned()&&rx.is_empty())&&!retired.is_full(){
+                    if let Some((old,_))=monitor.take(){let _=retired.push(Retired::Monitor(old));}
+                }
                 for (frame, [mut l, mut r]) in block
                     .chunks_mut(channels)
                     .zip(scratch[..count].iter().copied())

@@ -281,6 +281,7 @@ impl Engine {
         if self.playing {
             self.beat += self.bpm / (60.0 * self.sample_rate);
         }
+        if let Some((bus,frame))=self.monitor.take(){for c in 0..2{buses[bus][c]+=frame[c];}}
         Some(buses)
     }
     pub fn next_frame(&mut self) -> [f32; 2] {
