@@ -1,5 +1,34 @@
 use super::*;
 impl Engine {
+    fn refresh_end(&mut self) {
+        self.song_end = self
+            .arrangement
+            .iter()
+            .flatten()
+            .map(|c| c.start + self.patterns[c.pattern].steps)
+            .chain(
+                self.audio_clips
+                    .iter()
+                    .map(|c| ((c.clip.start + c.clip.length) * 4.0).ceil() as usize),
+            )
+            .chain(
+                self.streams
+                    .iter()
+                    .map(|c| ((c.clip.start + c.clip.length) * 4.).ceil() as usize),
+            )
+            .max()
+            .unwrap_or(0);
+    }
+    pub fn swap_streams(
+        &mut self,
+        mut clips: Vec<streaming::StreamClip>,
+    ) -> Vec<streaming::StreamClip> {
+        if clips.len() <= 128 && clips.iter().all(|c| c.clip.valid()) {
+            std::mem::swap(&mut self.streams, &mut clips);
+            self.refresh_end();
+        }
+        clips
+    }
     pub fn select_pattern(&mut self, id: usize) -> bool {
         if id >= self.patterns.len() {
             return false;
@@ -29,6 +58,7 @@ impl Engine {
             return false;
         }
         self.patterns[id] = p;
+        self.refresh_end();
         true
     }
     pub fn swap_audio_clips(
@@ -42,7 +72,9 @@ impl Engine {
         {
             return clips;
         }
-        std::mem::replace(&mut self.audio_clips, clips)
+        let old = std::mem::replace(&mut self.audio_clips, clips);
+        self.refresh_end();
+        old
     }
     pub fn set_arrangement(&mut self, clips: [Option<Clip>; 128]) -> bool {
         if clips
@@ -53,6 +85,7 @@ impl Engine {
             return false;
         }
         self.arrangement = clips;
+        self.refresh_end();
         true
     }
     pub fn set_song(&mut self, song: bool) {

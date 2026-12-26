@@ -47,18 +47,7 @@ impl Engine {
             self.last_step = Some(step);
         }
         if self.playing && self.song {
-            let end = self
-                .arrangement
-                .iter()
-                .flatten()
-                .map(|c| c.start + self.patterns[c.pattern].steps)
-                .chain(
-                    self.audio_clips
-                        .iter()
-                        .map(|c| ((c.clip.start + c.clip.length) * 4.0).ceil() as usize),
-                )
-                .max()
-                .unwrap_or(0);
+            let end = self.song_end;
             let mut absolute = (self.beat * 4.0).floor() as usize;
             if end == 0 {
                 self.stop();
@@ -69,7 +58,7 @@ impl Engine {
                     self.stop();
                     return None;
                 }
-                self.beat -= end as f64 / 4.0;
+                self.beat %= end as f64 / 4.0;
                 absolute = (self.beat * 4.0).floor() as usize;
                 self.last_song_step = None;
             }
@@ -265,10 +254,31 @@ impl Engine {
             *slot = Some(n);
         }
         if self.playing && self.song {
+            let now = self.timeline.time(self.beat);
+            for (clip, source) in self.streams.iter().map(|x| (x.clip, &x.source)) {
+                let t = self.beat - clip.start;
+                if t >= 0. && t < clip.length {
+                    let pos = clip.offset + (now - self.timeline.time(clip.start));
+                    let f = clip.mix(t, source.frame(pos).unwrap_or_default());
+                    buses[clip.bus][0] += f[0];
+                    buses[clip.bus][1] += f[1];
+                } else if t < 0. && t > -0.5 {
+                    source.cue(clip.offset);
+                }
+            }
             for c in &self.audio_clips {
-                let f = c.frame(self.beat, self.bpm);
-                buses[c.clip.bus][0] += f[0];
-                buses[c.clip.bus][1] += f[1];
+                let t = self.beat - c.clip.start;
+                if t >= 0. && t < c.clip.length {
+                    let pos = c.clip.offset + (now - self.timeline.time(c.clip.start));
+                    let f = c.clip.mix(
+                        t,
+                        c.sample
+                            .frame(pos * c.sample.rate as f64)
+                            .unwrap_or_default(),
+                    );
+                    buses[c.clip.bus][0] += f[0];
+                    buses[c.clip.bus][1] += f[1];
+                }
             }
         }
         if self.playing {

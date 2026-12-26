@@ -85,6 +85,7 @@ impl Studio {
             return Err("Invalid arrangement".into());
         }
 
+        engine.swap_streams(self.media.streams());
         engine.set_song(self.song);
         engine.set_loop(self.looping);
         engine.stop();

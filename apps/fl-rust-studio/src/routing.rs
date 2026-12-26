@@ -296,6 +296,7 @@ impl Studio {
 
 #[derive(Clone)]
 pub(super) enum RoutingEdit {
+    Audio(Vec<media::Region>, Vec<media::Region>),
     Batch(usize, [Option<MixerStrip>; 33], [Option<MixerStrip>; 33]),
     Notes(usize, usize, Vec<PianoNote>, Vec<PianoNote>),
     Name(usize, String, String),
@@ -325,6 +326,10 @@ impl Studio {
             return;
         };
         let ok = match e.clone() {
+            RoutingEdit::Audio(old, new) => {
+                self.media.replace(if redo { new } else { old });
+                true
+            }
             RoutingEdit::Batch(_, old, new) => {
                 let batch = if redo { new } else { old };
                 if self.send(Command::MixerBatch(batch)) {

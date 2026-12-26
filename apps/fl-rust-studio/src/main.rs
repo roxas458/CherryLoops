@@ -12,6 +12,8 @@ mod samples;
 mod settings;
 mod workspace;
 use routing::{RoutingEdit, group_batch, restore_sends};
+mod clip_editor;
+mod media;
 mod mixer_widgets;
 use mixer_widgets::{mixer_fader, step_pad};
 mod piano_tools;
@@ -72,6 +74,7 @@ impl Default for Meter {
     }
 }
 enum Command {
+    Streams(Vec<fl_rust_audio::streaming::StreamClip>),
     LiveOn(usize, u8, f32),
     LiveOff(usize, u8),
     Restore(Box<Engine>),
@@ -183,6 +186,8 @@ fn main() -> eframe::Result {
     result
 }
 enum Retired {
+    Streams(Vec<fl_rust_audio::streaming::StreamClip>),
+    Pattern(Box<Pattern>),
     Engine(Box<Engine>),
     Sample(Sample),
     Effect(Processor),
@@ -241,6 +246,8 @@ struct ProjectPattern {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ProjectFile {
     #[serde(default)]
+    audio: Vec<media::Region>,
+    #[serde(default)]
     pre_masks: Vec<u32>,
     #[serde(default)]
     solo_safe: Vec<bool>,
@@ -281,6 +288,7 @@ struct ProjectFile {
     sample_paths: Vec<Option<std::path::PathBuf>>,
 }
 struct Studio {
+    media: media::Media,
     pre_masks: [u32; 32],
     solo_safe: [bool; 32],
     bus_groups: [u8; 32],
@@ -438,6 +446,7 @@ impl Studio {
             pattern[0][i] = true;
         }
         Self {
+            media: media::Media::default(),
             pre_masks: [0; 32],
             solo_safe: [false; 32],
             bus_groups: [0; 32],

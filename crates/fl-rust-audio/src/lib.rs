@@ -4,6 +4,8 @@ mod regression;
 mod render;
 mod sequencer;
 mod simd;
+pub mod streaming;
+pub mod timeline;
 mod voices;
 pub use simd::BlockMixer;
 pub mod audio_clip;
@@ -160,6 +162,9 @@ pub struct Engine {
     filters: [[[f32; 2]; 2]; 33],
     peaks: [[f32; 2]; 33],
     arrangement: [Option<Clip>; 128],
+    timeline: timeline::Timeline,
+    streams: Vec<streaming::StreamClip>,
+    song_end: usize,
     audio_clips: Vec<audio_clip::LoadedClip>,
     patterns: Box<[Pattern]>,
     song: bool,
@@ -234,6 +239,9 @@ impl Engine {
             filters: [[[0.0; 2]; 2]; 33],
             peaks: [[0.0; 2]; 33],
             arrangement: [None; 128],
+            timeline: timeline::Timeline::new(bpm, []),
+            streams: vec![],
+            song_end: 0,
             audio_clips: Vec::new(),
             patterns: vec![Pattern::default(); 64].into_boxed_slice(),
             song: false,
@@ -277,6 +285,7 @@ impl Engine {
         {
             return false;
         }
+        self.timeline.update(self.base_bpm, points.iter().copied());
         self.tempo_map = points;
         true
     }
@@ -284,7 +293,16 @@ impl Engine {
         if !(20.0..=300.0).contains(&bpm) {
             return false;
         }
-        self.bpm = bpm;
+        self.timeline.update(bpm, self.tempo_map.iter().copied());
+        self.bpm = if self.song {
+            self.tempo_map
+                .iter()
+                .rev()
+                .find(|p| p.0 <= self.last_song_step.unwrap_or(0))
+                .map_or(bpm, |p| p.1)
+        } else {
+            bpm
+        };
         self.base_bpm = bpm;
         true
     }

@@ -8,4 +8,6 @@ license.workspace = true
 serde = { version = "1", features = ["derive"] }
 hound = "3.5.1"
 
-symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "aac", "isomp4"] }
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "aac", "isomp4", "wav", "pcm"] }
+rayon = "1.10"
+tempfile = "3"

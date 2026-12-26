@@ -20,6 +20,7 @@ impl Studio {
                 self.timeline_zoom = 12.0;
             }
         });
+        self.audio_controls(ui);
         egui::ScrollArea::both().show(ui, |ui| {
             let w = self.timeline_zoom;
             let h = 40.0;
@@ -119,6 +120,7 @@ impl Studio {
                     }
                 }
             }
+            let consumed = self.audio_lane(ui, &response, r, body_clip, w, h);
             if self.song {
                 let step = self.meter.step.load(Ordering::Relaxed);
                 if step > 0 {
@@ -193,6 +195,9 @@ impl Studio {
                 egui::FontId::proportional(11.0),
                 egui::Color32::LIGHT_GRAY,
             );
+            if consumed {
+                return;
+            }
             if let Some(pos) = response.interact_pointer_pos() {
                 if !body_clip.contains(pos) && self.clip_drag.is_none() {
                     return;

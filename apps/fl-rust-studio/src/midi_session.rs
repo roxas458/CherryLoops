@@ -196,6 +196,7 @@ impl Studio {
                 return Ok(());
             }
             let mut p = self.project_data();
+            p.audio.clear();
             p.tempo_map = tempo;
             p.bpm = tempo_map::bpm_at(&p.tempo_map, 0, 120.0);
             p.patterns = bank

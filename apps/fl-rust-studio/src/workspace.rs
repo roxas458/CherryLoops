@@ -34,6 +34,7 @@ impl eframe::App for Studio {
         );
     }
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll_audio(ctx);
         self.poll_midi();
         if self.midi_connection.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(8));

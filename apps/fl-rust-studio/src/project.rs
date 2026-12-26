@@ -23,6 +23,7 @@ impl Studio {
             })
             .collect();
         ProjectFile {
+            audio: self.media.items.clone(),
             pre_masks: self.pre_masks.to_vec(),
             solo_safe: self.solo_safe.to_vec(),
             bus_groups: self.bus_groups.to_vec(),
@@ -109,7 +110,7 @@ impl Studio {
         serde_json::to_vec(&self.project_data()).ok() != self.saved_snapshot
     }
     pub(super) fn confirm_replace(&self) -> bool {
-        !self.dirty()
+        (!self.media.busy() && !self.dirty())
             || rfd::MessageDialog::new()
                 .set_title("Unsaved project")
                 .set_description("Discard unsaved changes? Save your project first if needed.")
@@ -122,6 +123,7 @@ impl Studio {
             return;
         }
         let p = ProjectFile {
+            audio: vec![],
             pre_masks: Vec::new(),
             solo_safe: Vec::new(),
             bus_groups: Vec::new(),
@@ -336,10 +338,21 @@ impl Studio {
         if !engine.set_arrangement(clips) || !engine.select_pattern(0) {
             return Err("Invalid arrangement".into());
         }
-        self.disconnect_midi();
+        if p.audio.len() > 128
+            || p.audio
+                .iter()
+                .any(|r| !r.clip.valid() || r.path.as_os_str().is_empty())
+        {
+            return Err("Invalid audio clip".into());
+        }
+        engine.stop();
+        engine.set_loop(true);
+        engine.set_song(!p.audio.is_empty());
         if !self.send(Command::Restore(engine)) {
             return Err("Audio command queue unavailable".into());
         }
+        self.disconnect_midi();
+        self.media = media::Media::restore(p.audio, path);
         self.tempo_map = p.tempo_map;
         self.bpm = p.bpm;
         self.bank = bank;
@@ -384,7 +397,7 @@ impl Studio {
         self.pitch = std::array::from_fn(|i| p.pitch.get(i).copied().unwrap_or(0.0));
         self.muted = std::array::from_fn(|i| p.muted.get(i).copied().unwrap_or(false));
         self.solo = std::array::from_fn(|i| p.solo.get(i).copied().unwrap_or(false));
-        self.song = false;
+        self.song = !self.media.items.is_empty();
         self.looping = true;
         self.selected = self.active.iter().position(|v| *v).unwrap_or(0);
         self.undo.clear();
