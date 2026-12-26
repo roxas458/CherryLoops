@@ -6,7 +6,7 @@ impl Engine {
     }
     /// Render into caller-owned memory without allocating a new output buffer.
     pub fn render_block(&mut self, output: &mut [[f32; 2]]) {
-        self.mix_blocks(output);
+        if self.pdc.is_some(){for f in output{*f=self.next_frame();}}else{self.mix_blocks(output);}
     }
     pub(super) fn generate_buses(&mut self) -> Option<[[f32; 2]; 32]> {
         if self.playing && !self.song && !self.looping && self.beat >= self.steps as f64 / 4.0 {

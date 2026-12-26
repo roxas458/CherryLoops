@@ -141,6 +141,7 @@ impl Default for MixerStrip {
     }
 }
 pub struct Engine {
+    pdc: Option<latency::Runtime>,
     automation: Vec<automation::Lane>,
     automation_beat:f64,
     monitor: Option<(usize, [f32;2])>,
@@ -210,6 +211,7 @@ impl Engine {
             pattern[0][step] = true;
         }
         Self {
+            pdc:None,
             automation:vec![],
             automation_beat:0.,
             monitor: None,

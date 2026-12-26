@@ -180,6 +180,7 @@ impl Engine {
         self.process_bus_pair(i, frame).1
     }
     pub(super) fn mix_frame(&mut self, mut buses: [[f32; 2]; 32]) -> [f32; 2] {
+        if let Some(pdc)=self.pdc.as_mut(){for (i,f) in buses.iter_mut().enumerate(){*f=pdc.local(i,*f);}}
         let mut mix = [0.0; 2];
         let solo = self.mixer[..32].iter().any(|s| s.solo);
         let mut audible = 0u32;
@@ -199,8 +200,9 @@ impl Engine {
                 continue;
             }
             if self.direct[i] {
-                mix[0] += post[0];
-                mix[1] += post[1];
+                let f=self.pdc.as_mut().map_or(post,|p|p.direct(i,post));
+                mix[0] += f[0];
+                mix[1] += f[1];
             }
             let mut bits = self.send_masks[i];
             while bits != 0 {
@@ -216,6 +218,7 @@ impl Engine {
                 } else {
                     post
                 };
+                let f=self.pdc.as_mut().map_or(f,|p|p.send(i,j,f));
                 buses[j][0] += f[0] * gain;
                 buses[j][1] += f[1] * gain;
             }

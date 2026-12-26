@@ -31,3 +31,31 @@ mod tests{
  #[test]fn parallel_paths(){let mut edges=[0;32];edges[0]=1<<2;edges[1]=1<<2;let mut latency=[0;32];latency[0]=128;latency[2]=64;let p=Plan::build(std::array::from_fn(|i|i),edges,[true;32],latency).unwrap();assert_eq!(p.send_delay(1,2),Some(128));assert_eq!(p.master,192);assert_eq!(p.direct_delay(0),Some(64));}
  #[test]fn impulse(){let mut d=Delay::new(2).unwrap();assert_eq!(d.process([1.;2]),[0.;2]);assert_eq!(d.process([0.;2]),[0.;2]);assert_eq!(d.process([0.;2]),[1.;2]);}
 }
+
+pub struct Runtime {
+ local: [Delay;32],
+ sends: Vec<(usize,usize,Delay)>,
+ direct: [Delay;32],
+}
+impl Runtime {
+ pub fn new(order:[usize;32],edges:[u32;32],direct:[bool;32],latency:[u32;32])->Option<Self>{
+  let p=Plan::build(order,edges,direct,latency)?;
+  let mut budget=0u64;
+  let mut make=|n:u32|{budget+=n as u64;if budget>4_000_000{return None;}Delay::new(n)};
+  let mut local=Vec::new();let mut outputs=Vec::new();let mut sends=Vec::new();
+  for i in 0..32{
+   local.push(make(p.input[i])?);
+   outputs.push(make(if direct[i]{p.direct_delay(i)?}else{0})?);
+   for j in 0..32{if edges[i]&(1<<j)!=0{sends.push((i,j,make(p.send_delay(i,j)?)?));}}
+  }
+  Some(Self{local:local.try_into().ok()?,direct:outputs.try_into().ok()?,sends})
+ }
+ pub(crate) fn local(&mut self,i:usize,f:[f32;2])->[f32;2]{self.local[i].process(f)}
+ pub(crate) fn direct(&mut self,i:usize,f:[f32;2])->[f32;2]{self.direct[i].process(f)}
+ pub(crate) fn send(&mut self,i:usize,j:usize,f:[f32;2])->[f32;2]{self.sends.iter_mut().find(|(a,b,_)|*a==i&&*b==j).map_or(f,|(_,_,d)|d.process(f))}
+}
+impl crate::Engine {
+ /// Prepare off the audio thread; latency values describe processors already delaying their signal.
+ pub fn prepare_pdc(&self,latency:[u32;32])->Option<Runtime>{Runtime::new(self.send_order,self.send_masks,self.direct,latency)}
+ pub fn swap_pdc(&mut self,next:Option<Runtime>)->Option<Runtime>{std::mem::replace(&mut self.pdc,next)}
+}
