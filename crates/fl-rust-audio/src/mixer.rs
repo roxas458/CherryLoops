@@ -8,13 +8,13 @@ impl Engine {
         {
             return false;
         }
-        if self.fx[bus][slot].kind != fx.kind {
-            self.processors[bus * 10 + slot] = effects::Processor::with_buffer(
+        if self.buses[bus].fx[slot].kind != fx.kind {
+            self.buses[bus].processors[slot] = effects::Processor::with_buffer(
                 self.sample_rate as u32,
                 matches!(fx.kind, effects::Kind::Delay | effects::Kind::Reverb),
             );
         }
-        self.fx[bus][slot] = fx;
+        self.buses[bus].fx[slot] = fx;
         true
     }
     pub fn swap_fx(
@@ -30,15 +30,15 @@ impl Engine {
         if !(0.0..=1.0).contains(&fx.wet) || !(0.0..=1.0).contains(&fx.amount) {
             return processor;
         }
-        let old = if self.fx[bus][slot].kind != fx.kind {
+        let old = if self.buses[bus].fx[slot].kind != fx.kind {
             let Some(p) = processor else {
                 return None;
             };
-            Some(std::mem::replace(&mut self.processors[bus * 10 + slot], p))
+            Some(std::mem::replace(&mut self.buses[bus].processors[slot], p))
         } else {
             processor
         };
-        self.fx[bus][slot] = fx;
+        self.buses[bus].fx[slot] = fx;
         old
     }
     pub fn set_send_pre(&mut self, from: usize, to: usize, pre: bool) -> bool {
@@ -160,73 +160,20 @@ impl Engine {
         true
     }
     pub fn take_peaks(&mut self) -> [[f32; 2]; 33] {
-        std::mem::replace(&mut self.peaks, [[0.0; 2]; 33])
+        std::array::from_fn(|i| std::mem::take(&mut self.buses[i].peaks))
     }
     pub fn enable_parameter_smoothing(&mut self, enabled: bool) {
         self.smoothing = enabled;
         for i in 0..33 {
-            self.smooth_gain[i] = self.mixer[i].gain;
-            self.smooth_pan[i] = self.mixer[i].pan;
-            self.smooth_eq[i] = self.eq_gain[i];
+            self.buses[i].smooth_gain = self.mixer[i].gain;
+            self.buses[i].smooth_pan = self.mixer[i].pan;
+            self.buses[i].smooth_eq = self.eq_gain[i];
         }
         self.smooth_sends = self.sends;
     }
-    pub(super) fn process_bus_pair(
-        &mut self,
-        i: usize,
-        mut frame: [f32; 2],
-    ) -> ([f32; 2], [f32; 2]) {
-        let mut s = self.mixer[i];
-        if self.smoothing {
-            self.smooth_gain[i] += (s.gain - self.smooth_gain[i]) * self.smooth_coeff;
-            self.smooth_pan[i] += (s.pan - self.smooth_pan[i]) * self.smooth_coeff;
-            s.gain = self.smooth_gain[i];
-            s.pan = self.smooth_pan[i];
-        }
-        if frame == [0.0; 2]
-            && !s.eq_enabled
-            && self.fx[i].iter().all(|f| f.kind == effects::Kind::Empty)
-        {
-            return ([0.0; 2], [0.0; 2]);
-        }
-        if s.eq_enabled {
-            let [a, b] = self.eq_coeff;
-            let mut g = self.eq_gain[i];
-            if self.smoothing {
-                for k in 0..3 {
-                    self.smooth_eq[i][k] += (g[k] - self.smooth_eq[i][k]) * self.smooth_coeff;
-                    g[k] = self.smooth_eq[i][k];
-                }
-            }
-            for k in 0..2 {
-                let low = &mut self.filters[i][0][k];
-                *low += a * (frame[k] - *low);
-                let l = *low;
-                let upper = &mut self.filters[i][1][k];
-                *upper += b * (frame[k] - *upper);
-                frame[k] = l * g[0] + (*upper - l) * g[1] + (frame[k] - *upper) * g[2];
-            }
-        }
-        for slot in 0..10 {
-            if self.fx[i][slot].kind == effects::Kind::Empty {
-                continue;
-            }
-            frame = self.processors[i * 10 + slot].process(
-                frame,
-                self.fx[i][slot],
-                self.sample_rate as f32,
-            );
-        }
-        let pre = if s.mute { [0.0; 2] } else { frame };
-        frame[0] *= s.gain * (1.0 - s.pan.max(0.0));
-        frame[1] *= s.gain * (1.0 + s.pan.min(0.0));
-        if s.mute {
-            frame = [0.0; 2];
-        }
-        for k in 0..2 {
-            self.peaks[i][k] = self.peaks[i][k].max(frame[k].abs());
-        }
-        (pre, frame)
+    pub(super) fn process_bus_pair(&mut self, i: usize, frame: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        let cfg = self.config();
+        self.buses[i].process(frame, self.mixer[i], self.eq_gain[i], cfg)
     }
     pub(super) fn process_bus(&mut self, i: usize, frame: [f32; 2]) -> [f32; 2] {
         self.process_bus_pair(i, frame).1

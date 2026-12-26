@@ -42,10 +42,14 @@ pub(super) fn audio(
     }
 
     meter.rate.store(config.sample_rate.0, Ordering::Relaxed);
+    let mut engine = Box::new(Engine::new(config.sample_rate.0, 120.0));
+    engine.enable_parameter_smoothing(true);
+    engine.stop();
+    engine.set_workers(preferences.workers)?;
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => output::<f32>(&device, &config, rx, retired, meter)?,
-        cpal::SampleFormat::I16 => output::<i16>(&device, &config, rx, retired, meter)?,
-        cpal::SampleFormat::U16 => output::<u16>(&device, &config, rx, retired, meter)?,
+        cpal::SampleFormat::F32 => output::<f32>(&device, &config, rx, retired, meter, engine)?,
+        cpal::SampleFormat::I16 => output::<i16>(&device, &config, rx, retired, meter, engine)?,
+        cpal::SampleFormat::U16 => output::<u16>(&device, &config, rx, retired, meter, engine)?,
         f => return Err(format!("Unsupported format {f:?}").into()),
     };
     stream.play()?;
@@ -57,10 +61,8 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
     mut rx: Consumer<Command>,
     mut retired: Producer<Retired>,
     meter: Arc<Meter>,
+    mut engine: Box<Engine>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError> {
-    let mut engine = Box::new(Engine::new(config.sample_rate.0, 120.0));
-    engine.enable_parameter_smoothing(true);
-    engine.stop();
     let channels = config.channels as usize;
     let rate = config.sample_rate.0 as f64;
     let mut smoothed = 0.0_f32;
@@ -96,7 +98,8 @@ fn output<T: cpal::SizedSample + cpal::FromSample<f32>>(
                             let _ = retired.push(Retired::Sample(old));
                         }
                     }
-                    Command::Restore(next) => {
+                    Command::Restore(mut next) => {
+                        engine.swap_workers(&mut next);
                         let old = std::mem::replace(&mut engine, next);
                         let _ = retired.push(Retired::Engine(old));
                     }

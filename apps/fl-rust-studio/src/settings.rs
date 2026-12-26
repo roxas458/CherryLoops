@@ -155,6 +155,28 @@ impl Studio {
                                     );
                                 }
                             });
+                        let workers = &mut self.audio_preferences.workers;
+                        egui::ComboBox::from_id_salt("dsp_workers")
+                            .selected_text(format!("DSP × {}", (*workers).max(1)))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    workers,
+                                    0,
+                                    tr(ru, "Single thread", "Один поток"),
+                                );
+                                for n in [2, 4, 8, 16] {
+                                    ui.selectable_value(workers, n, format!("DSP × {n}"));
+                                }
+                            });
+                        ui.label(format!(
+                            "{}: {}",
+                            tr(ru, "Audio cache misses", "Промахи кэша аудио"),
+                            self.media
+                                .sources
+                                .values()
+                                .map(|s| s.misses())
+                                .sum::<usize>()
+                        ));
                         if ui
                             .button(tr(ru, "Reset audio preferences", "Сбросить аудионастройки"))
                             .clicked()

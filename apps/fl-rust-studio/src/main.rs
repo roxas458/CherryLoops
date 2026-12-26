@@ -675,6 +675,8 @@ fn apply_workspace_theme(ctx: &egui::Context, theme: usize) {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct AudioPreferences {
+    #[serde(default)]
+    workers: usize,
     device: String,
     rate: u32,
     buffer: u32,

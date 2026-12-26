@@ -1,3 +1,4 @@
+mod dsp;
 mod mixer;
 #[cfg(test)]
 mod regression;
@@ -139,28 +140,24 @@ pub struct Engine {
     base_bpm: f64,
     synths: [Option<synth::Synth>; 32],
     last_pitch: [f64; 32],
-    fx: [[effects::Fx; 10]; 33],
-    processors: Vec<effects::Processor>,
+    buses: Vec<dsp::Bus>,
+    pool: Option<rayon::ThreadPool>,
+    kernel: BlockMixer,
     pre_masks: [u32; 32],
     solo_safe: [bool; 32],
     direct: [bool; 32],
     sends: [[f32; 32]; 32],
     send_order: [usize; 32],
     send_masks: [u32; 32],
-    smooth_gain: [f32; 33],
-    smooth_pan: [f32; 33],
     smooth_coeff: f32,
     smoothing: bool,
     dsp_levels: [u32; 32],
     dsp_level_count: usize,
-    smooth_eq: [[f32; 3]; 33],
     smooth_sends: [[f32; 32]; 32],
     eq_coeff: [f32; 2],
     eq_gain: [[f32; 3]; 33],
     routing: [usize; 32],
     mixer: [MixerStrip; 33],
-    filters: [[[f32; 2]; 2]; 33],
-    peaks: [[f32; 2]; 33],
     arrangement: [Option<Clip>; 128],
     timeline: timeline::Timeline,
     streams: Vec<streaming::StreamClip>,
@@ -207,10 +204,9 @@ impl Engine {
         Self {
             synths: [None; 32],
             last_pitch: [0.0; 32],
-            fx: [[effects::Fx::default(); 10]; 33],
-            processors: (0..330)
-                .map(|_| effects::Processor::with_buffer(sample_rate, false))
-                .collect(),
+            buses: (0..33).map(|_| dsp::Bus::new(sample_rate)).collect(),
+            pool: None,
+            kernel: BlockMixer::new(),
             pre_masks: [0; 32],
             solo_safe: [false; 32],
             direct: [true; 32],
@@ -224,10 +220,7 @@ impl Engine {
                 v
             },
             dsp_level_count: 1,
-            smooth_eq: [[1.0; 3]; 33],
             smooth_sends: [[0.0; 32]; 32],
-            smooth_gain: [1.0; 33],
-            smooth_pan: [0.0; 33],
             smooth_coeff: 1.0 - (-1.0 / (0.005 * sample_rate.max(1) as f32)).exp(),
             smoothing: false,
             eq_coeff: [
@@ -236,8 +229,6 @@ impl Engine {
             ],
             eq_gain: [[1.0; 3]; 33],
             mixer: [MixerStrip::default(); 33],
-            filters: [[[0.0; 2]; 2]; 33],
-            peaks: [[0.0; 2]; 33],
             arrangement: [None; 128],
             timeline: timeline::Timeline::new(bpm, []),
             streams: vec![],

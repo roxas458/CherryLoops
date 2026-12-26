@@ -417,7 +417,7 @@ mod smoothing_tests {
         for _ in 0..4800 {
             e.process_bus_pair(0, [1.0; 2]);
         }
-        assert!(e.smooth_gain[0] < 0.001);
+        assert!(e.buses[0].smooth_gain < 0.001);
     }
 }
 
