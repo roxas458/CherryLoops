@@ -11,6 +11,8 @@ pub(super) struct AudioEditor {
     clipboard: Vec<[f32;2]>,
     clipboard_rate: u32,
     spectrum: Vec<f32>,
+    stretch_percent: f32,
+    semitones: f32,
 }
 impl AudioEditor {
     fn checkpoint(&mut self) -> bool {
@@ -114,6 +116,25 @@ impl Studio {
                 ui.label("Spectrum: DC to Nyquist, -100 to 0 dB");
             }
             if action!=0{return;}
+            let e=&mut self.audio_editor;
+            if e.stretch_percent==0. {e.stretch_percent=100.;}
+            let mut transform=false;
+            ui.horizontal_wrapped(|ui|{
+                ui.add(egui::DragValue::new(&mut e.stretch_percent).range(50.0..=200.0).suffix("% duration"));
+                ui.add(egui::DragValue::new(&mut e.semitones).range(-12.0..=12.0).suffix(" semitones"));
+                transform=ui.add_enabled(a<b,egui::Button::new("Apply stretch / pitch")).clicked();
+            });
+            if transform {
+                let sample=e.sample.as_ref().unwrap();
+                let result=fl_rust_audio::stretch::transform(&sample.frames[a..b],sample.rate,e.stretch_percent as f64/100.,e.semitones as f64);
+                match result {
+                    Some(frames) if n-(b-a)+frames.len()<=4_000_000=>{
+                        if e.checkpoint(){let len=frames.len();e.sample.as_mut().unwrap().frames.splice(a..b,frames);e.selection=[a,a+len];e.refresh();}
+                    }
+                    _=>self.status="Unsupported transform length or ratio".into(),
+                }
+                return;
+            }
 
             ui.horizontal_wrapped(|ui| {
                 for (name, action) in [("Reverse",Operation::Reverse),("Normalize",Operation::Normalize),("Remove DC",Operation::RemoveDc),("Fade in",Operation::FadeIn),("Fade out",Operation::FadeOut),("Silence",Operation::Silence),("Delete",Operation::Delete)] {

@@ -1,3 +1,4 @@
+pub mod stretch;
 pub mod recording;
 pub mod editing;
 mod dsp;
